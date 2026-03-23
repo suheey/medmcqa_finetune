@@ -10,6 +10,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 PYTHON="${HOME}/venvs/medtrain/bin/python"
 [ -x "${PYTHON}" ] || PYTHON="/opt/conda/envs/trimllm/bin/python"
 [ -x "${PYTHON}" ] || PYTHON="/opt/venv/bin/python"
@@ -40,8 +41,8 @@ case "${MODEL_SIZE}" in
 esac
 
 # ── 출력/로그 경로 ────────────────────────────────────────────────────────────
-OUTPUT_DIR="${SCRIPT_DIR}/output_full_${MODEL_SIZE}"
-LOG_DIR="${SCRIPT_DIR}/logs_full_${MODEL_SIZE}"
+OUTPUT_DIR="${PROJECT_DIR}/output_full_${MODEL_SIZE}"
+LOG_DIR="${PROJECT_DIR}/logs_full_${MODEL_SIZE}"
 mkdir -p "${OUTPUT_DIR}" "${LOG_DIR}"
 
 # ── GPU 수 ───────────────────────────────────────────────────────────────────
@@ -58,7 +59,7 @@ echo "=========================================="
 
 ${PYTHON} -m torch.distributed.run \
     --nproc_per_node="${NGPU}" \
-    "${SCRIPT_DIR}/train/train_full.py" \
+    "${PROJECT_DIR}/train/train_full.py" \
     --model_name_or_path "${MODEL_PATH}" \
     --output_dir "${OUTPUT_DIR}" \
     --num_train_epochs 3 \

@@ -11,6 +11,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # PYTHON: 외부 지정 → NFS venv → Docker /opt/venv → conda 순으로 탐색
 if [ -z "${PYTHON:-}" ]; then
@@ -44,8 +45,8 @@ case "${MODEL_SIZE}" in
 esac
 
 # ── 출력/로그 경로 (모델별 구분) ────────────────────────────────────────────────
-OUTPUT_DIR="${SCRIPT_DIR}/output_${MODEL_SIZE}"
-LOG_DIR="${SCRIPT_DIR}/logs_${MODEL_SIZE}"
+OUTPUT_DIR="${PROJECT_DIR}/output_${MODEL_SIZE}"
+LOG_DIR="${PROJECT_DIR}/logs_${MODEL_SIZE}"
 mkdir -p "${OUTPUT_DIR}" "${LOG_DIR}"
 
 # ── GPU 수 ─────────────────────────────────────────────────────────────────────
@@ -61,7 +62,7 @@ echo "=========================================="
 
 ${PYTHON} -m torch.distributed.run \
     --nproc_per_node="${NGPU}" \
-    "${SCRIPT_DIR}/train/train.py" \
+    "${PROJECT_DIR}/train/train.py" \
     --model_name_or_path "${MODEL_PATH}" \
     --output_dir "${OUTPUT_DIR}" \
     --num_train_epochs 3 \
@@ -111,7 +112,7 @@ for ckpt_path in "${OUTPUT_DIR}"/checkpoint-*/; do
     fi
 
     echo "  [eval] ${ckpt_name} ..."
-    "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_base.py" \
+    "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_base.py" \
         --model "${ckpt_path%/}" \
         --tokenizer "${MODEL_PATH}" \
         --split validation \

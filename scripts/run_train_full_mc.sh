@@ -19,6 +19,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if [ -z "${PYTHON:-}" ]; then
     if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
@@ -74,8 +75,8 @@ esac
 
 # ── 출력/로그 경로 (데이터셋 + 모델별 구분) ─────────────────────────────────────
 DATE_TAG="${3:-$(date +%m%d)}"
-OUTPUT_DIR="${SCRIPT_DIR}/output/full/${MODEL_SIZE}/${DATASET}/output_full_${DATASET}_${MODEL_SIZE}_${DATE_TAG}"
-LOG_DIR="${SCRIPT_DIR}/logs/full/${MODEL_SIZE}/${DATASET}/logs_full_${DATASET}_${MODEL_SIZE}_${DATE_TAG}"
+OUTPUT_DIR="${PROJECT_DIR}/output/full/${MODEL_SIZE}/${DATASET}/output_full_${DATASET}_${MODEL_SIZE}_${DATE_TAG}"
+LOG_DIR="${PROJECT_DIR}/logs/full/${MODEL_SIZE}/${DATASET}/logs_full_${DATASET}_${MODEL_SIZE}_${DATE_TAG}"
 mkdir -p "${OUTPUT_DIR}" "${LOG_DIR}"
 
 # ── GPU 수 ─────────────────────────────────────────────────────────────────────
@@ -99,10 +100,10 @@ fi
 
 if [ "${DATASET}" = "medmcqa" ]; then
     # medmcqa는 전용 train_full.py 사용
-    TRAIN_SCRIPT="${SCRIPT_DIR}/train/train_full.py"
+    TRAIN_SCRIPT="${PROJECT_DIR}/train/train_full.py"
     DATASET_ARG=""
 else
-    TRAIN_SCRIPT="${SCRIPT_DIR}/train/train_full_mc.py"
+    TRAIN_SCRIPT="${PROJECT_DIR}/train/train_full_mc.py"
     DATASET_ARG="--dataset ${DATASET}"
 fi
 
@@ -139,7 +140,7 @@ echo "학습 완료. 결과: ${OUTPUT_DIR} / 로그: ${LOG_DIR}/train.log"
 PLOT_PYTHON="${PYTHON}"
 echo ""
 echo "학습 곡선 생성 중..."
-"${PLOT_PYTHON}" "${SCRIPT_DIR}/viz/plot_full_training.py" \
+"${PLOT_PYTHON}" "${PROJECT_DIR}/viz/plot_full_training.py" \
     --output_dir "${OUTPUT_DIR}" \
     2>&1 | tee -a "${LOG_DIR}/train.log"
 echo "그림 저장: ${OUTPUT_DIR}/training_plots/"
@@ -168,13 +169,13 @@ for ckpt_path in "${OUTPUT_DIR}"/checkpoint-*/; do
 
     echo "  [eval] ${ckpt_name} ..."
     if [ "${DATASET}" = "medmcqa" ]; then
-        "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_base.py" \
+        "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_base.py" \
             --model "${ckpt_path%/}" \
             --tokenizer "${MODEL_PATH}" \
             --split validation \
             2>&1 | tee "${out_file}"
     else
-        "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_mc.py" \
+        "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_mc.py" \
             --dataset "${DATASET}" \
             --model "${ckpt_path%/}" \
             --tokenizer "${MODEL_PATH}" \

@@ -27,10 +27,16 @@
 
 # ── 경로/Python ────────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# 컨테이너 안에서는 /opt/venv/bin/python 고정
-# 외부에서 PYTHON 환경변수로 오버라이드 가능
-export PYTHON="${PYTHON:-/opt/venv/bin/python}"
+# NFS venv 우선 탐색 → 컨테이너 /opt/venv → 외부 환경변수 오버라이드 가능
+NFS_VENV="/lab-di/nfsdata/home/suhee.yoon/venvs/medtrain/bin/python"
+if [ -z "${PYTHON:-}" ]; then
+    if   [ -x "${NFS_VENV}" ];            then export PYTHON="${NFS_VENV}"
+    elif [ -x "/opt/venv/bin/python" ];   then export PYTHON="/opt/venv/bin/python"
+    else                                       export PYTHON="python3"
+    fi
+fi
 
 NGPU=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | wc -l)
 NGPU="${NGPU:-1}"

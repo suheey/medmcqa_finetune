@@ -1,25 +1,24 @@
 #!/bin/bash
-# run_train_layerdrop_7b.sh — 7b Full MC FT + 1 MLP Layer Drop
+# run_train_full_mc_7b.sh — 7b Full Fine-Tuning (piqa / sciq / lex_glue / medmcqa)
 #
 # 메모리 전략: Adafactor optimizer
-#   AdamW fp32 상태 ~27GB → Adafactor ~100MB: DDP로도 39.49GB GPU에 적합
+#   AdamW fp32 상태 ~27GB → Adafactor ~100MB
+#   model(13.5GB) + grad(13.5GB) + Adafactor(~0.1GB) ≈ 27GB/GPU → 39.49GB 여유
 #
 # Usage:
-#   bash run_train_layerdrop_7b.sh <dataset> [drop_method] [recovery_epochs] [date_tag]
+#   bash run_train_full_mc_7b.sh <dataset> [date_tag]
 #
-#   dataset        : piqa | sciq | lex_glue | medmcqa
-#   drop_method    : zerofreeze (기본값) | identity (TrimLLM 방식)
-#   recovery_epochs: drop 후 추가 학습 epoch 수 (기본값 2)
-#   date_tag       : 폴더명 suffix (기본값: 오늘 날짜 MMDD)
+#   dataset : piqa | sciq | lex_glue | medmcqa
+#   date_tag: 폴더명 suffix (기본값: 오늘 날짜 MMDD)
 #
 # Examples:
-#   bash run_train_layerdrop_7b.sh piqa zerofreeze 2 0315
-#   bash run_train_layerdrop_7b.sh piqa identity   2 0315
-#   MASTER_PORT=29501 bash run_train_layerdrop_7b.sh piqa zerofreeze 5 0315
+#   bash run_train_full_mc_7b.sh piqa 0315
+#   bash run_train_full_mc_7b.sh medmcqa 0315
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if [ -z "${PYTHON:-}" ]; then
     if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
@@ -33,14 +32,14 @@ fi
 DATASET="${1:-}"
 if [ -z "${DATASET}" ]; then
     echo "ERROR: dataset을 지정하세요. piqa | sciq | lex_glue | medmcqa"
-    echo "Usage: bash run_train_layerdrop_7b.sh <dataset> [zerofreeze|identity] [recovery_epochs] [date_tag]"
+    echo "Usage: bash run_train_full_mc_7b.sh <dataset> [date_tag]"
     exit 1
 fi
 
 case "${DATASET}" in
     piqa|sciq|lex_glue|medmcqa) ;;
     *)
-        echo "ERROR: 지원하지 않는 dataset '${DATASET}'."
+        echo "ERROR: 지원하지 않는 dataset '${DATASET}'. piqa | sciq | lex_glue | medmcqa 중 선택하세요."
         exit 1
         ;;
 esac
@@ -49,7 +48,7 @@ esac
 MODEL_PATH="huggyllama/llama-7b"
 PER_DEVICE_BATCH=1
 GRAD_ACCUM=16
-OPTIM="adafactor"   # AdamW fp32 27GB → Adafactor ~100MB
+OPTIM="adafactor"   # AdamW fp32 27GB → Adafactor ~100MB: DDP로도 39.49GB GPU에 적합
 
 # ── medmcqa 배치 축소 ─────────────────────────────────────────────────────────
 if [ "${DATASET}" = "medmcqa" ]; then
@@ -57,25 +56,10 @@ if [ "${DATASET}" = "medmcqa" ]; then
     GRAD_ACCUM=32
 fi
 
-# ── drop method ────────────────────────────────────────────────────────────────
-DROP_METHOD="${2:-zerofreeze}"
-case "${DROP_METHOD}" in
-    zerofreeze|identity) ;;
-    *)
-        echo "ERROR: drop_method는 zerofreeze | identity 중 선택하세요."
-        exit 1
-        ;;
-esac
-
-# ── epoch 설정 ─────────────────────────────────────────────────────────────────
-RECOVERY_EPOCHS="${3:-2}"
-DROP_EPOCH=1
-NUM_EPOCHS=$(( DROP_EPOCH + RECOVERY_EPOCHS ))
-
 # ── 출력/로그 경로 ─────────────────────────────────────────────────────────────
-DATE_TAG="${4:-$(date +%m%d)}"
-OUTPUT_DIR="${SCRIPT_DIR}/output/layerdrop/7b/${DATASET}/output_layerdrop_${DATASET}_7b_${DROP_METHOD}_rec${RECOVERY_EPOCHS}_${DATE_TAG}"
-LOG_DIR="${SCRIPT_DIR}/logs/layerdrop/7b/${DATASET}/logs_layerdrop_${DATASET}_7b_${DROP_METHOD}_rec${RECOVERY_EPOCHS}_${DATE_TAG}"
+DATE_TAG="${2:-$(date +%m%d)}"
+OUTPUT_DIR="${PROJECT_DIR}/output/full/7b/${DATASET}/output_full_${DATASET}_7b_${DATE_TAG}"
+LOG_DIR="${PROJECT_DIR}/logs/full/7b/${DATASET}/logs_full_${DATASET}_7b_${DATE_TAG}"
 mkdir -p "${OUTPUT_DIR}" "${LOG_DIR}"
 
 # ── GPU 수 ─────────────────────────────────────────────────────────────────────
@@ -83,15 +67,13 @@ NGPU="${NGPU:-$(${PYTHON} -c "import torch; print(torch.cuda.device_count())")}"
 MASTER_PORT="${MASTER_PORT:-29500}"
 
 echo "=========================================="
-echo "  7b LayerDrop Full FT (Adafactor)"
+echo "  7b Full Fine-Tuning (Adafactor)"
 echo "  dataset: ${DATASET}"
 echo "  model  : ${MODEL_PATH}"
 echo "  output : ${OUTPUT_DIR}"
 echo "  logs   : ${LOG_DIR}"
 echo "  GPUs   : ${NGPU}"
 echo "  batch  : ${PER_DEVICE_BATCH} x ${NGPU} GPUs (accum ${GRAD_ACCUM})"
-echo "  epochs : ${NUM_EPOCHS} total (drop@epoch ${DROP_EPOCH} + ${RECOVERY_EPOCHS} recovery)"
-echo "  drop   : MLP 1개, method=${DROP_METHOD}"
 echo "=========================================="
 
 export HF_DATASETS_OFFLINE=1
@@ -99,14 +81,22 @@ export TRANSFORMERS_OFFLINE=1
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export WANDB_DISABLED=true
 
+if [ "${DATASET}" = "medmcqa" ]; then
+    TRAIN_SCRIPT="${PROJECT_DIR}/train/train_full.py"
+    DATASET_ARG=""
+else
+    TRAIN_SCRIPT="${PROJECT_DIR}/train/train_full_mc.py"
+    DATASET_ARG="--dataset ${DATASET}"
+fi
+
 ${PYTHON} -m torch.distributed.run \
     --nproc_per_node="${NGPU}" \
     --master_port="${MASTER_PORT}" \
-    "${SCRIPT_DIR}/train/train_full_mc_layerdrop.py" \
-    --dataset "${DATASET}" \
+    "${TRAIN_SCRIPT}" \
+    ${DATASET_ARG} \
     --model_name_or_path "${MODEL_PATH}" \
     --output_dir "${OUTPUT_DIR}" \
-    --num_train_epochs "${NUM_EPOCHS}" \
+    --num_train_epochs 3 \
     --per_device_train_batch_size "${PER_DEVICE_BATCH}" \
     --per_device_eval_batch_size "${PER_DEVICE_BATCH}" \
     --gradient_accumulation_steps "${GRAD_ACCUM}" \
@@ -121,24 +111,20 @@ ${PYTHON} -m torch.distributed.run \
     --save_steps 500 \
     --save_total_limit 5 \
     --max_length 512 \
-    --ddp_find_unused_parameters true \
+    --ddp_find_unused_parameters false \
     --report_to none \
     --logging_dir "${LOG_DIR}" \
-    --drop_epoch 1 \
-    --drop_method "${DROP_METHOD}" \
-    --scan_batches 50 \
     2>&1 | tee "${LOG_DIR}/train.log"
 
 echo ""
 echo "학습 완료. 결과: ${OUTPUT_DIR} / 로그: ${LOG_DIR}/train.log"
-echo "Drop 정보: ${OUTPUT_DIR}/layer_drop_scores.json"
 
 # ── 학습 곡선 시각화 ───────────────────────────────────────────────────────────
 PLOT_PYTHON="${PYTHON}"
 [ -x "${PLOT_PYTHON}" ] || PLOT_PYTHON="${PYTHON}"
 echo ""
 echo "학습 곡선 생성 중..."
-"${PLOT_PYTHON}" "${SCRIPT_DIR}/viz/plot_full_training.py" \
+"${PLOT_PYTHON}" "${PROJECT_DIR}/viz/plot_full_training.py" \
     --output_dir "${OUTPUT_DIR}" \
     2>&1 | tee -a "${LOG_DIR}/train.log"
 
@@ -172,13 +158,13 @@ echo "  dataset    : ${DATASET}"
 echo "=========================================="
 
 if [ "${DATASET}" = "medmcqa" ]; then
-    "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_base.py" \
+    "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_base.py" \
         --model "${ABS_CKPT}" \
         --tokenizer "${MODEL_PATH}" \
         --split validation \
         2>&1 | tee "${LOG_DIR}/eval_step${LATEST_STEP}.log"
 else
-    "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_mc.py" \
+    "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_mc.py" \
         --dataset "${DATASET}" \
         --model "${ABS_CKPT}" \
         --tokenizer "${MODEL_PATH}" \

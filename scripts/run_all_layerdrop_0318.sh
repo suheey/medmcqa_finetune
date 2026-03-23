@@ -9,7 +9,8 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-LOG_FILE="${SCRIPT_DIR}/logs/run_all_layerdrop_0318.log"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+LOG_FILE="${PROJECT_DIR}/logs/run_all_layerdrop_0318.log"
 mkdir -p "$(dirname "${LOG_FILE}")"
 
 FAILED=()

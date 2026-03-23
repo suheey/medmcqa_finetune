@@ -12,6 +12,7 @@ if [ -z "${PYTHON:-}" ]; then
 fi
 EVAL_PYTHON="${PYTHON}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 eval_dir() {
     local out_dir="$1"
@@ -42,13 +43,13 @@ eval_dir() {
 
         echo "  [eval] ${ckpt_name} ..."
         if [ "${dataset}" = "medmcqa" ]; then
-            "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_base.py" \
+            "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_base.py" \
                 --model "${ckpt_path%/}" \
                 --tokenizer "${tokenizer}" \
                 --split validation \
                 2>&1 | tee "${out_file}"
         else
-            "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_mc.py" \
+            "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_mc.py" \
                 --dataset "${dataset}" \
                 --model "${ckpt_path%/}" \
                 --tokenizer "${tokenizer}" \
@@ -62,36 +63,36 @@ eval_dir() {
 
 # ── piqa 1b ───────────────────────────────────────────────────────────────────
 eval_dir \
-    "${SCRIPT_DIR}/output/full/1b/output_full_piqa_1b_0314" \
-    "${SCRIPT_DIR}/logs/full/1b/logs_full_piqa_1b_0314" \
+    "${PROJECT_DIR}/output/full/1b/output_full_piqa_1b_0314" \
+    "${PROJECT_DIR}/logs/full/1b/logs_full_piqa_1b_0314" \
     "piqa" \
     "meta-llama/Llama-3.2-1B"
 
 # ── piqa 3b ───────────────────────────────────────────────────────────────────
 eval_dir \
-    "${SCRIPT_DIR}/output/full/3b/output_full_piqa_3b_0314" \
-    "${SCRIPT_DIR}/logs/full/3b/logs_full_piqa_3b_0314" \
+    "${PROJECT_DIR}/output/full/3b/output_full_piqa_3b_0314" \
+    "${PROJECT_DIR}/logs/full/3b/logs_full_piqa_3b_0314" \
     "piqa" \
     "meta-llama/Llama-3.2-3B"
 
 # ── sciq 1b ───────────────────────────────────────────────────────────────────
 eval_dir \
-    "${SCRIPT_DIR}/output/full/1b/output_full_sciq_1b_0314" \
-    "${SCRIPT_DIR}/logs/full/1b/logs_full_sciq_1b_0314" \
+    "${PROJECT_DIR}/output/full/1b/output_full_sciq_1b_0314" \
+    "${PROJECT_DIR}/logs/full/1b/logs_full_sciq_1b_0314" \
     "sciq" \
     "meta-llama/Llama-3.2-1B"
 
 # ── sciq 3b ───────────────────────────────────────────────────────────────────
 eval_dir \
-    "${SCRIPT_DIR}/output/full/3b/output_full_sciq_3b_0314" \
-    "${SCRIPT_DIR}/logs/full/3b/logs_full_sciq_3b_0314" \
+    "${PROJECT_DIR}/output/full/3b/output_full_sciq_3b_0314" \
+    "${PROJECT_DIR}/logs/full/3b/logs_full_sciq_3b_0314" \
     "sciq" \
     "meta-llama/Llama-3.2-3B"
 
 # ── lex_glue 3b ───────────────────────────────────────────────────────────────
 eval_dir \
-    "${SCRIPT_DIR}/output/full/3b/output_full_lex_glue_3b_0314" \
-    "${SCRIPT_DIR}/logs/full/3b/logs_full_lex_glue_3b_0314" \
+    "${PROJECT_DIR}/output/full/3b/output_full_lex_glue_3b_0314" \
+    "${PROJECT_DIR}/logs/full/3b/logs_full_lex_glue_3b_0314" \
     "lex_glue" \
     "meta-llama/Llama-3.2-3B"
 

@@ -36,6 +36,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if [ -z "${PYTHON:-}" ]; then
     if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
@@ -118,8 +119,8 @@ esac
 
 # ── 출력/로그 경로 ─────────────────────────────────────────────────────────────
 DATE_TAG="${5:-$(date +%m%d)}"
-OUTPUT_DIR="${SCRIPT_DIR}/output/layerdrop_trimllm/${MODEL_SIZE}/${DATASET}/output_trimllm_${DATASET}_${MODEL_SIZE}_${DROP_METHOD}_drop${NUM_DROPS}_rec${RECOVERY_EPOCHS}_${DATE_TAG}"
-LOG_DIR="${SCRIPT_DIR}/logs/layerdrop_trimllm/${MODEL_SIZE}/${DATASET}/logs_trimllm_${DATASET}_${MODEL_SIZE}_${DROP_METHOD}_drop${NUM_DROPS}_rec${RECOVERY_EPOCHS}_${DATE_TAG}"
+OUTPUT_DIR="${PROJECT_DIR}/output/layerdrop_trimllm/${MODEL_SIZE}/${DATASET}/output_trimllm_${DATASET}_${MODEL_SIZE}_${DROP_METHOD}_drop${NUM_DROPS}_rec${RECOVERY_EPOCHS}_${DATE_TAG}"
+LOG_DIR="${PROJECT_DIR}/logs/layerdrop_trimllm/${MODEL_SIZE}/${DATASET}/logs_trimllm_${DATASET}_${MODEL_SIZE}_${DROP_METHOD}_drop${NUM_DROPS}_rec${RECOVERY_EPOCHS}_${DATE_TAG}"
 mkdir -p "${OUTPUT_DIR}" "${LOG_DIR}"
 
 # ── GPU 수 ─────────────────────────────────────────────────────────────────────
@@ -159,7 +160,7 @@ MASTER_PORT="${MASTER_PORT:-29500}"
 ${PYTHON} -m torch.distributed.run \
     --nproc_per_node="${NGPU}" \
     --master_port="${MASTER_PORT}" \
-    "${SCRIPT_DIR}/train/train_full_mc_layerdrop_trimllm.py" \
+    "${PROJECT_DIR}/train/train_full_mc_layerdrop_trimllm.py" \
     --dataset "${DATASET}" \
     --model_name_or_path "${MODEL_PATH}" \
     --output_dir "${OUTPUT_DIR}" \
@@ -197,7 +198,7 @@ PLOT_PYTHON="${PYTHON}"
 [ -x "${PLOT_PYTHON}" ] || PLOT_PYTHON="${PYTHON}"
 echo ""
 echo "TrimLLM metrics 상세 시각화 생성 중..."
-"${PLOT_PYTHON}" "${SCRIPT_DIR}/viz/visualize_trimllm.py" \
+"${PLOT_PYTHON}" "${PROJECT_DIR}/viz/visualize_trimllm.py" \
     --output_dir "${OUTPUT_DIR}" \
     2>&1 | tee -a "${LOG_DIR}/train.log" || echo "[warn] visualize_trimllm.py 실패 (무시)" | tee -a "${LOG_DIR}/train.log"
 echo "그림 저장: ${OUTPUT_DIR}/trimllm_metrics/plots/"
@@ -226,13 +227,13 @@ for ckpt_path in "${OUTPUT_DIR}"/checkpoint-*/; do
 
     echo "  [eval] ${ckpt_name} ..."
     if [ "${DATASET}" = "medmcqa" ]; then
-        "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_base.py" \
+        "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_base.py" \
             --model "${ckpt_path%/}" \
             --tokenizer "${MODEL_PATH}" \
             --split validation \
             2>&1 | tee "${out_file}"
     else
-        "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_mc.py" \
+        "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_mc.py" \
             --dataset "${DATASET}" \
             --model "${ckpt_path%/}" \
             --tokenizer "${MODEL_PATH}" \

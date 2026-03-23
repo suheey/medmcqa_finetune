@@ -1,23 +1,24 @@
 #!/bin/bash
-# run_train_full_mc_7b.sh — 7b Full Fine-Tuning (piqa / sciq / lex_glue / medmcqa)
+# run_train_mc_7b.sh — 7b LoRA Fine-Tuning (piqa / sciq / lex_glue / medmcqa)
 #
-# 메모리 전략: Adafactor optimizer
-#   AdamW fp32 상태 ~27GB → Adafactor ~100MB
-#   model(13.5GB) + grad(13.5GB) + Adafactor(~0.1GB) ≈ 27GB/GPU → 39.49GB 여유
+# 메모리 전략: LoRA는 optimizer 상태가 매우 작아 DDP로도 충분
+#   model(13.5GB) + LoRA grad(~30MB) + LoRA optimizer(~60MB) ≈ 14GB/GPU
+#   → AdamW_torch 사용 가능 (8bit 불필요)
 #
 # Usage:
-#   bash run_train_full_mc_7b.sh <dataset> [date_tag]
+#   bash run_train_mc_7b.sh <dataset> [date_tag]
 #
 #   dataset : piqa | sciq | lex_glue | medmcqa
 #   date_tag: 폴더명 suffix (기본값: 오늘 날짜 MMDD)
 #
 # Examples:
-#   bash run_train_full_mc_7b.sh piqa 0315
-#   bash run_train_full_mc_7b.sh medmcqa 0315
+#   bash run_train_mc_7b.sh piqa 0315
+#   bash run_train_mc_7b.sh medmcqa 0315
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if [ -z "${PYTHON:-}" ]; then
     if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
@@ -31,7 +32,7 @@ fi
 DATASET="${1:-}"
 if [ -z "${DATASET}" ]; then
     echo "ERROR: dataset을 지정하세요. piqa | sciq | lex_glue | medmcqa"
-    echo "Usage: bash run_train_full_mc_7b.sh <dataset> [date_tag]"
+    echo "Usage: bash run_train_mc_7b.sh <dataset> [date_tag]"
     exit 1
 fi
 
@@ -45,20 +46,20 @@ esac
 
 # ── 모델 / 배치 설정 ───────────────────────────────────────────────────────────
 MODEL_PATH="huggyllama/llama-7b"
-PER_DEVICE_BATCH=1
-GRAD_ACCUM=16
-OPTIM="adafactor"   # AdamW fp32 27GB → Adafactor ~100MB: DDP로도 39.49GB GPU에 적합
+PER_DEVICE_BATCH=4
+GRAD_ACCUM=2
+OPTIM="adamw_torch"
 
 # ── medmcqa 배치 축소 ─────────────────────────────────────────────────────────
 if [ "${DATASET}" = "medmcqa" ]; then
-    PER_DEVICE_BATCH=1
-    GRAD_ACCUM=32
+    PER_DEVICE_BATCH=2
+    GRAD_ACCUM=4
 fi
 
 # ── 출력/로그 경로 ─────────────────────────────────────────────────────────────
 DATE_TAG="${2:-$(date +%m%d)}"
-OUTPUT_DIR="${SCRIPT_DIR}/output/full/7b/${DATASET}/output_full_${DATASET}_7b_${DATE_TAG}"
-LOG_DIR="${SCRIPT_DIR}/logs/full/7b/${DATASET}/logs_full_${DATASET}_7b_${DATE_TAG}"
+OUTPUT_DIR="${PROJECT_DIR}/output/lora/7b/${DATASET}/output_lora_${DATASET}_7b_${DATE_TAG}"
+LOG_DIR="${PROJECT_DIR}/logs/lora/7b/${DATASET}/logs_lora_${DATASET}_7b_${DATE_TAG}"
 mkdir -p "${OUTPUT_DIR}" "${LOG_DIR}"
 
 # ── GPU 수 ─────────────────────────────────────────────────────────────────────
@@ -66,7 +67,7 @@ NGPU="${NGPU:-$(${PYTHON} -c "import torch; print(torch.cuda.device_count())")}"
 MASTER_PORT="${MASTER_PORT:-29500}"
 
 echo "=========================================="
-echo "  7b Full Fine-Tuning (Adafactor)"
+echo "  7b LoRA Fine-Tuning"
 echo "  dataset: ${DATASET}"
 echo "  model  : ${MODEL_PATH}"
 echo "  output : ${OUTPUT_DIR}"
@@ -80,19 +81,11 @@ export TRANSFORMERS_OFFLINE=1
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export WANDB_DISABLED=true
 
-if [ "${DATASET}" = "medmcqa" ]; then
-    TRAIN_SCRIPT="${SCRIPT_DIR}/train/train_full.py"
-    DATASET_ARG=""
-else
-    TRAIN_SCRIPT="${SCRIPT_DIR}/train/train_full_mc.py"
-    DATASET_ARG="--dataset ${DATASET}"
-fi
-
 ${PYTHON} -m torch.distributed.run \
     --nproc_per_node="${NGPU}" \
     --master_port="${MASTER_PORT}" \
-    "${TRAIN_SCRIPT}" \
-    ${DATASET_ARG} \
+    "${PROJECT_DIR}/train/train_mc.py" \
+    --dataset "${DATASET}" \
     --model_name_or_path "${MODEL_PATH}" \
     --output_dir "${OUTPUT_DIR}" \
     --num_train_epochs 3 \
@@ -106,10 +99,12 @@ ${PYTHON} -m torch.distributed.run \
     --optim "${OPTIM}" \
     --logging_steps 10 \
     --eval_strategy epoch \
-    --save_strategy steps \
-    --save_steps 500 \
-    --save_total_limit 5 \
+    --save_strategy epoch \
+    --save_total_limit 3 \
     --max_length 512 \
+    --lora_r 8 \
+    --lora_alpha 16 \
+    --lora_dropout 0.05 \
     --ddp_find_unused_parameters false \
     --report_to none \
     --logging_dir "${LOG_DIR}" \
@@ -117,15 +112,6 @@ ${PYTHON} -m torch.distributed.run \
 
 echo ""
 echo "학습 완료. 결과: ${OUTPUT_DIR} / 로그: ${LOG_DIR}/train.log"
-
-# ── 학습 곡선 시각화 ───────────────────────────────────────────────────────────
-PLOT_PYTHON="${PYTHON}"
-[ -x "${PLOT_PYTHON}" ] || PLOT_PYTHON="${PYTHON}"
-echo ""
-echo "학습 곡선 생성 중..."
-"${PLOT_PYTHON}" "${SCRIPT_DIR}/viz/plot_full_training.py" \
-    --output_dir "${OUTPUT_DIR}" \
-    2>&1 | tee -a "${LOG_DIR}/train.log"
 
 # ── 평가 ─────────────────────────────────────────────────────────────────────
 EVAL_PYTHON="${PYTHON}"
@@ -157,13 +143,13 @@ echo "  dataset    : ${DATASET}"
 echo "=========================================="
 
 if [ "${DATASET}" = "medmcqa" ]; then
-    "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_base.py" \
+    "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_base.py" \
         --model "${ABS_CKPT}" \
         --tokenizer "${MODEL_PATH}" \
         --split validation \
         2>&1 | tee "${LOG_DIR}/eval_step${LATEST_STEP}.log"
 else
-    "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_mc.py" \
+    "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_mc.py" \
         --dataset "${DATASET}" \
         --model "${ABS_CKPT}" \
         --tokenizer "${MODEL_PATH}" \

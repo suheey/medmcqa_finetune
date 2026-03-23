@@ -13,6 +13,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 if [ -z "${PYTHON:-}" ]; then
     if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
     elif [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
@@ -71,19 +72,19 @@ eval_all_in_dir() {
         local out_file="${log_dir}/eval_step${step}.log"
 
         if [ -f "${out_file}" ]; then
-            echo "  [skip] ${ckpt_name}  (이미 평가됨: ${out_file##${SCRIPT_DIR}/})"
+            echo "  [skip] ${ckpt_name}  (이미 평가됨: ${out_file##${PROJECT_DIR}/})"
             continue
         fi
 
         echo "  [eval] ${ckpt_name}  dataset=${dataset}  tokenizer=$(basename ${tokenizer})..."
         if [ "${dataset}" = "medmcqa" ]; then
-            "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_base.py" \
+            "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_base.py" \
                 --model "${ckpt_path%/}" \
                 --tokenizer "${tokenizer}" \
                 --split validation \
                 2>&1 | tee "${out_file}"
         else
-            "${EVAL_PYTHON}" "${SCRIPT_DIR}/eval/eval_mc.py" \
+            "${EVAL_PYTHON}" "${PROJECT_DIR}/eval/eval_mc.py" \
                 --dataset "${dataset}" \
                 --model "${ckpt_path%/}" \
                 --tokenizer "${tokenizer}" \
@@ -99,8 +100,8 @@ eval_all_in_dir() {
 # ── 서브디렉토리 그룹별 처리 ─────────────────────────────────────────────────
 eval_group() {
     local group="$1"   # full | lora | layerdrop
-    local out_base="${SCRIPT_DIR}/output/${group}"
-    local log_base="${SCRIPT_DIR}/logs/${group}"
+    local out_base="${PROJECT_DIR}/output/${group}"
+    local log_base="${PROJECT_DIR}/logs/${group}"
 
     [ -d "${out_base}" ] || { echo "SKIP: ${out_base} 없음"; return 0; }
 
