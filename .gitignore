@@ -1,6 +1,8 @@
 output/
 logs/
+.cache/
 __pycache__/
 *.pyc
 *.pyo
 .ipynb_checkpoints/
+config/hf_token.txt

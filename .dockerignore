@@ -1,5 +1,7 @@
-# 전부 무시 — Dockerfile만 빌드 컨텍스트에 포함
+# 대부분 무시 — 빌드에 필요한 파일만 포함
 *
 
-# Dockerfile 자체는 필요
 !Dockerfile
+!pyproject.toml
+!uv.lock
+!scripts/docker-entrypoint.sh

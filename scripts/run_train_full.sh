@@ -20,17 +20,17 @@ MODEL_SIZE="${1:-7b}"
 
 case "${MODEL_SIZE}" in
     1b)
-        MODEL_PATH="meta-llama/Llama-3.2-1B"
+        MODEL_PATH="${PROJECT_DIR}/models/Llama-3.2-1B"
         PER_DEVICE_BATCH=8
         GRAD_ACCUM=2
         ;;
     3b)
-        MODEL_PATH="meta-llama/Llama-3.2-3B"
+        MODEL_PATH="${PROJECT_DIR}/models/Llama-3.2-3B"
         PER_DEVICE_BATCH=4
         GRAD_ACCUM=4
         ;;
     7b)
-        MODEL_PATH="huggyllama/llama-7b"
+        MODEL_PATH="${PROJECT_DIR}/models/llama-7b"
         PER_DEVICE_BATCH=2
         GRAD_ACCUM=8
         ;;
@@ -71,7 +71,7 @@ ${PYTHON} -m torch.distributed.run \
     --warmup_ratio 0.03 \
     --bf16 true \
     --logging_steps 10 \
-    --eval_strategy epoch \
+    --evaluation_strategy epoch \
     --save_strategy steps \
     --save_steps 500 \
     --save_total_limit 5 \

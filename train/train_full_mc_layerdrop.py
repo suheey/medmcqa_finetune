@@ -23,7 +23,12 @@ Drop 방식 (--drop_method):
 import json
 import os
 import shutil
+import warnings
 import torch
+
+# huggingface-hub 버전 경고 suppress (transformers 5.x의 잘못된 상한 제약)
+warnings.filterwarnings("ignore", message="huggingface-hub.*is required", category=UserWarning)
+
 import torch.nn as nn
 import torch.distributed as dist
 from dataclasses import dataclass, field
@@ -504,7 +509,11 @@ def main():
     if model_args.forced_drop_idxs:
         forced_drop_idxs_list = [int(x.strip()) for x in model_args.forced_drop_idxs.split(",") if x.strip()]
 
-    tokenizer = AutoTokenizer.from_pretrained(model_args.model_name_or_path)
+    _tok_file = os.path.join(model_args.model_name_or_path, "tokenizer.json")
+    tokenizer = AutoTokenizer.from_pretrained(
+        model_args.model_name_or_path,
+        tokenizer_file=_tok_file if os.path.exists(_tok_file) else None,
+    )
     tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "right"
 

@@ -39,8 +39,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if [ -z "${PYTHON:-}" ]; then
-    if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
-    elif [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    if   [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    elif [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
     elif [ -x "/opt/conda/envs/trimllm/bin/python" ];  then PYTHON="/opt/conda/envs/trimllm/bin/python"
     else                                                    PYTHON="python3"
     fi
@@ -67,19 +67,19 @@ MODEL_SIZE="${2:-1b}"
 
 case "${MODEL_SIZE}" in
     1b)
-        MODEL_PATH="meta-llama/Llama-3.2-1B"
+        MODEL_PATH="${PROJECT_DIR}/models/Llama-3.2-1B"
         PER_DEVICE_BATCH=8
         GRAD_ACCUM=2
         OPTIM="adamw_torch"
         ;;
     3b)
-        MODEL_PATH="meta-llama/Llama-3.2-3B"
+        MODEL_PATH="${PROJECT_DIR}/models/Llama-3.2-3B"
         PER_DEVICE_BATCH=4
         GRAD_ACCUM=4
         OPTIM="adamw_torch"
         ;;
     7b)
-        MODEL_PATH="huggyllama/llama-7b"
+        MODEL_PATH="${PROJECT_DIR}/models/llama-7b"
         PER_DEVICE_BATCH=1
         GRAD_ACCUM=16
         OPTIM="paged_adamw_8bit"
@@ -147,6 +147,7 @@ echo "               → 나중 layer 먼저 선택됨 (논문 결과 일치)"
 fi
 echo "=========================================="
 
+export HF_HOME=/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/.cache/huggingface
 export HF_DATASETS_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 TORCH_MAJOR=$("${PYTHON}" -c "import torch; print(int(torch.__version__.split('.')[0]))" 2>/dev/null || echo 0)
@@ -154,6 +155,15 @@ if [ "${TORCH_MAJOR}" -ge 2 ]; then
     export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 fi
 export WANDB_DISABLED=true
+export TENSORBOARD_LOGGING_DIR="${LOG_DIR}"
+
+# bf16 지원 여부 자동 감지 (A100+ → bf16, RTX 6000 Pro 등 → fp16)
+if "${PYTHON}" -c "import torch; assert torch.cuda.is_available() and torch.cuda.is_bf16_supported()" 2>/dev/null; then
+    PRECISION_ARG="--bf16 true"
+else
+    PRECISION_ARG="--fp16 true"
+fi
+echo "  precision: ${PRECISION_ARG}"
 
 MASTER_PORT="${MASTER_PORT:-29500}"
 
@@ -170,18 +180,17 @@ ${PYTHON} -m torch.distributed.run \
     --gradient_accumulation_steps "${GRAD_ACCUM}" \
     --learning_rate 2e-5 \
     --lr_scheduler_type cosine \
-    --warmup_ratio 0.03 \
-    --bf16 true \
+    --warmup_steps 100 \
+    ${PRECISION_ARG} \
     --optim "${OPTIM}" \
     --logging_steps 1 \
-    --evaluation_strategy epoch \
+    --eval_strategy epoch \
     --save_strategy steps \
     --save_steps 500 \
     --save_total_limit 5 \
     --max_length 512 \
-    --ddp_find_unused_parameters true \
+    --ddp_find_unused_parameters false \
     --report_to none \
-    --logging_dir "${LOG_DIR}" \
     --start_drop_epoch "${START_DROP_EPOCH}" \
     --num_drops "${NUM_DROPS}" \
     --drop_method "${DROP_METHOD}" \

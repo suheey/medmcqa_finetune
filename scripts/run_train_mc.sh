@@ -20,8 +20,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if [ -z "${PYTHON:-}" ]; then
-    if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
-    elif [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    if   [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    elif [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
     elif [ -x "/opt/conda/envs/trimllm/bin/python" ];  then PYTHON="/opt/conda/envs/trimllm/bin/python"
     else                                                    PYTHON="python3"
     fi
@@ -48,17 +48,17 @@ MODEL_SIZE="${2:-1b}"
 
 case "${MODEL_SIZE}" in
     1b)
-        MODEL_PATH="meta-llama/Llama-3.2-1B"
+        MODEL_PATH="${PROJECT_DIR}/models/Llama-3.2-1B"
         PER_DEVICE_BATCH=16
         GRAD_ACCUM=1
         ;;
     3b)
-        MODEL_PATH="meta-llama/Llama-3.2-3B"
+        MODEL_PATH="${PROJECT_DIR}/models/Llama-3.2-3B"
         PER_DEVICE_BATCH=8
         GRAD_ACCUM=1
         ;;
     7b)
-        MODEL_PATH="huggyllama/llama-7b"
+        MODEL_PATH="${PROJECT_DIR}/models/llama-7b"
         PER_DEVICE_BATCH=4
         GRAD_ACCUM=2
         ;;
@@ -93,6 +93,7 @@ echo "  GPUs   : ${NGPU}"
 echo "  batch  : ${PER_DEVICE_BATCH} x ${NGPU} GPUs (accum ${GRAD_ACCUM})"
 echo "=========================================="
 
+export HF_HOME=/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/.cache/huggingface
 export HF_DATASETS_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -116,7 +117,7 @@ ${PYTHON} -m torch.distributed.run \
     --warmup_ratio 0.03 \
     --bf16 true \
     --logging_steps 10 \
-    --eval_strategy epoch \
+    --evaluation_strategy epoch \
     --save_strategy epoch \
     --save_total_limit 3 \
     --max_length 512 \

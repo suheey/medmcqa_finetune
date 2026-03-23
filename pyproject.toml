@@ -8,13 +8,13 @@ dependencies = [
     "triton==3.4.0",
 
     # ── HuggingFace core ───────────────────────────────────────────────────────
-    "transformers==4.31.0",
-    "peft==0.3.0",
+    "transformers==5.3.0",
+    "peft==0.18.1",
     "accelerate==1.10.1",
     "datasets==2.18.0",
     "safetensors==0.4.3",
-    "tokenizers==0.13.3",
-    "huggingface_hub==0.22.2",
+    "tokenizers==0.22.2",
+    "huggingface_hub==1.7.2",
 
     # ── 학습 유틸 ──────────────────────────────────────────────────────────────
     "bitsandbytes==0.48.2",

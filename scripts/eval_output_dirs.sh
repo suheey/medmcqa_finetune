@@ -4,8 +4,8 @@
 set -euo pipefail
 
 if [ -z "${PYTHON:-}" ]; then
-    if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
-    elif [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    if   [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    elif [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
     elif [ -x "/opt/conda/envs/trimllm/bin/python" ];  then PYTHON="/opt/conda/envs/trimllm/bin/python"
     else                                                    PYTHON="python3"
     fi
@@ -66,35 +66,35 @@ eval_dir \
     "${PROJECT_DIR}/output/full/1b/output_full_piqa_1b_0314" \
     "${PROJECT_DIR}/logs/full/1b/logs_full_piqa_1b_0314" \
     "piqa" \
-    "meta-llama/Llama-3.2-1B"
+    "${PROJECT_DIR}/models/Llama-3.2-1B"
 
 # ── piqa 3b ───────────────────────────────────────────────────────────────────
 eval_dir \
     "${PROJECT_DIR}/output/full/3b/output_full_piqa_3b_0314" \
     "${PROJECT_DIR}/logs/full/3b/logs_full_piqa_3b_0314" \
     "piqa" \
-    "meta-llama/Llama-3.2-3B"
+    "${PROJECT_DIR}/models/Llama-3.2-3B"
 
 # ── sciq 1b ───────────────────────────────────────────────────────────────────
 eval_dir \
     "${PROJECT_DIR}/output/full/1b/output_full_sciq_1b_0314" \
     "${PROJECT_DIR}/logs/full/1b/logs_full_sciq_1b_0314" \
     "sciq" \
-    "meta-llama/Llama-3.2-1B"
+    "${PROJECT_DIR}/models/Llama-3.2-1B"
 
 # ── sciq 3b ───────────────────────────────────────────────────────────────────
 eval_dir \
     "${PROJECT_DIR}/output/full/3b/output_full_sciq_3b_0314" \
     "${PROJECT_DIR}/logs/full/3b/logs_full_sciq_3b_0314" \
     "sciq" \
-    "meta-llama/Llama-3.2-3B"
+    "${PROJECT_DIR}/models/Llama-3.2-3B"
 
 # ── lex_glue 3b ───────────────────────────────────────────────────────────────
 eval_dir \
     "${PROJECT_DIR}/output/full/3b/output_full_lex_glue_3b_0314" \
     "${PROJECT_DIR}/logs/full/3b/logs_full_lex_glue_3b_0314" \
     "lex_glue" \
-    "meta-llama/Llama-3.2-3B"
+    "${PROJECT_DIR}/models/Llama-3.2-3B"
 
 echo ""
 echo "전체 평가 완료."

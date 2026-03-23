@@ -23,8 +23,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if [ -z "${PYTHON:-}" ]; then
-    if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
-    elif [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    if   [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    elif [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
     elif [ -x "/opt/conda/envs/trimllm/bin/python" ];  then PYTHON="/opt/conda/envs/trimllm/bin/python"
     else                                                    PYTHON="python3"
     fi
@@ -47,7 +47,7 @@ case "${DATASET}" in
 esac
 
 # ── 모델 / 배치 설정 ───────────────────────────────────────────────────────────
-MODEL_PATH="huggyllama/llama-7b"
+MODEL_PATH="${PROJECT_DIR}/models/llama-7b"
 PER_DEVICE_BATCH=1
 GRAD_ACCUM=16
 OPTIM="adafactor"   # AdamW fp32 27GB → Adafactor ~100MB
@@ -95,6 +95,7 @@ echo "  epochs : ${NUM_EPOCHS} total (drop@epoch ${DROP_EPOCH} + ${RECOVERY_EPOC
 echo "  drop   : MLP 1개, method=${DROP_METHOD}"
 echo "=========================================="
 
+export HF_HOME=/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/.cache/huggingface
 export HF_DATASETS_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -117,7 +118,7 @@ ${PYTHON} -m torch.distributed.run \
     --bf16 true \
     --optim "${OPTIM}" \
     --logging_steps 10 \
-    --eval_strategy epoch \
+    --evaluation_strategy epoch \
     --save_strategy steps \
     --save_steps 500 \
     --save_total_limit 5 \

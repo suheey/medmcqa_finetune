@@ -10,6 +10,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         nodejs \
         npm \
+        tmux \
+        procps \
     && rm -rf /var/lib/apt/lists/*
 
 # ── Claude Code 설치 ───────────────────────────────────────────────────────────
@@ -34,7 +36,7 @@ RUN uv sync --frozen --no-install-project
 ENV PATH="/opt/venv/bin:$PATH"
 ENV PYTHONUNBUFFERED=1
 ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-ENV HF_HOME=/root/.cache/huggingface
+ENV HF_HOME=/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/.cache/huggingface
 
 # ── 설치 검증 ──────────────────────────────────────────────────────────────────
 RUN python -c "\
@@ -46,7 +48,7 @@ print('transformers', transformers.__version__, \
       '| bitsandbytes', bitsandbytes.__version__)"
 
 # ── Entrypoint: 컨테이너 시작 시 ~/venvs/medtrain → /opt/venv 링크 자동 생성 ──
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 # ── 런타임: 코드는 마운트로 주입 (이미지에 코드 미포함) ──────────────────────────

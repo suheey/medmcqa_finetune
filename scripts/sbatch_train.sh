@@ -21,16 +21,16 @@
 
 # ── Pyxis 컨테이너 설정 ────────────────────────────────────────────────────────
 # docker build -t medmcqa-env . && enroot import -o medmcqa-env.sqsh dockerd://medmcqa-env:latest
-#SBATCH --container-image=/lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/medmcqa-env.sqsh
+#SBATCH --container-image=/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/medmcqa-env.sqsh
 #SBATCH --container-mounts=/lab-di/nfsdata:/lab-di/nfsdata
-#SBATCH --container-workdir=/lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune
+#SBATCH --container-workdir=/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune
 
 # ── 경로/Python ────────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # NFS venv 우선 탐색 → 컨테이너 /opt/venv → 외부 환경변수 오버라이드 가능
-NFS_VENV="/lab-di/nfsdata/home/suhee.yoon/venvs/medtrain/bin/python"
+NFS_VENV="/nfsdata/home/suhee.yoon/venvs/medtrain/bin/python"
 if [ -z "${PYTHON:-}" ]; then
     if   [ -x "${NFS_VENV}" ];            then export PYTHON="${NFS_VENV}"
     elif [ -x "/opt/venv/bin/python" ];   then export PYTHON="/opt/venv/bin/python"

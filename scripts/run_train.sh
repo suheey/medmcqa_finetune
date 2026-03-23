@@ -15,8 +15,8 @@ PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # PYTHON: 외부 지정 → NFS venv → Docker /opt/venv → conda 순으로 탐색
 if [ -z "${PYTHON:-}" ]; then
-    if   [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
-    elif [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    if   [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
+    elif [ -x "${HOME}/venvs/medtrain/bin/python" ];   then PYTHON="${HOME}/venvs/medtrain/bin/python"
     elif [ -x "/opt/conda/envs/trimllm/bin/python" ];  then PYTHON="/opt/conda/envs/trimllm/bin/python"
     else                                                    PYTHON="python3"
     fi
@@ -27,15 +27,15 @@ MODEL_SIZE="${1:-7b}"
 
 case "${MODEL_SIZE}" in
     1b)
-        MODEL_PATH="meta-llama/Llama-3.2-1B"
+        MODEL_PATH="${PROJECT_DIR}/models/Llama-3.2-1B"
         PER_DEVICE_BATCH=16
         ;;
     3b)
-        MODEL_PATH="meta-llama/Llama-3.2-3B"
+        MODEL_PATH="${PROJECT_DIR}/models/Llama-3.2-3B"
         PER_DEVICE_BATCH=8
         ;;
     7b)
-        MODEL_PATH="huggyllama/llama-7b"
+        MODEL_PATH="${PROJECT_DIR}/models/llama-7b"
         PER_DEVICE_BATCH=8
         ;;
     *)
@@ -74,7 +74,7 @@ ${PYTHON} -m torch.distributed.run \
     --warmup_ratio 0.03 \
     --bf16 true \
     --logging_steps 50 \
-    --eval_strategy epoch \
+    --evaluation_strategy epoch \
     --save_strategy epoch \
     --save_total_limit 1 \
     --max_length 512 \
