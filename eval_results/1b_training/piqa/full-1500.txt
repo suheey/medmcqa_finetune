@@ -1,0 +1,6 @@
+
+=== Results [piqa] ===
+Model        : /lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/output/layerdrop/1b//output_layerdrop_piqa_1b_zerofreeze_rec20_0316/checkpoint-1500
+Quantization : none (bfloat16)
+Correct      : 1361 / 1838
+Accuracy     : 74.05%

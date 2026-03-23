@@ -1,0 +1,5 @@
+
+=== Results (validation) ===
+Model   : /lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/output/full/3b/medmcqa/output_full_medmcqa_3b_0318/checkpoint-2500
+Correct : 2451 / 4183
+Accuracy: 58.59%

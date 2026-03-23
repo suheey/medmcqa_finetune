@@ -1,0 +1,209 @@
+"""
+eval_mc.py — PIQA / SciQ / LexGLUE(case_hold) 평가 (base 모델 / full FT 체크포인트)
+기존 eval_base.py 방식 그대로: "Answer:" 다음 토큰 logit argmax
+
+Usage:
+  python eval_mc.py --dataset piqa    --model meta-llama/Llama-3.2-1B
+  python eval_mc.py --dataset sciq    --model meta-llama/Llama-3.2-1B
+  python eval_mc.py --dataset lex_glue --model meta-llama/Llama-3.2-1B
+  python eval_mc.py --dataset piqa    --model output_full_1b/checkpoint-1000 --tokenizer meta-llama/Llama-3.2-1B
+"""
+
+import argparse
+import json
+import os
+
+import torch
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def get_size_tag(model_path):
+    p = model_path.lower()
+    if "1b" in p: return "1b"
+    if "3b" in p: return "3b"
+    if "7b" in p: return "7b"
+    return "unknown"
+
+
+def build_bnb_config(quantization):
+    from transformers import BitsAndBytesConfig
+    if quantization == "8bit":
+        return BitsAndBytesConfig(load_in_8bit=True)
+    elif quantization == "4bit":
+        return BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_use_double_quant=True,
+        )
+    return None
+
+
+from datasets import load_dataset
+from tqdm import tqdm
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+
+# ── 데이터셋 설정 ──────────────────────────────────────────────────────────────
+
+OPTION_MAP_2 = {0: "A", 1: "B"}
+OPTION_MAP_4 = {0: "A", 1: "B", 2: "C", 3: "D"}
+OPTION_MAP_5 = {0: "A", 1: "B", 2: "C", 3: "D", 4: "E"}
+
+
+def format_piqa(doc):
+    return (
+        f"Question: {doc['goal']}\n"
+        f"Choices:\n"
+        f"A. {doc['sol1']}\n"
+        f"B. {doc['sol2']}\n"
+        f"Answer:"
+    )
+
+def format_sciq(doc):
+    prefix = f"{doc['support']}\n" if doc["support"].strip() else ""
+    return (
+        f"{prefix}"
+        f"Question: {doc['question']}\n"
+        f"Choices:\n"
+        f"A. {doc['distractor1']}\n"
+        f"B. {doc['distractor2']}\n"
+        f"C. {doc['distractor3']}\n"
+        f"D. {doc['correct_answer']}\n"
+        f"Answer:"
+    )
+
+def format_lex_glue(doc):
+    e = doc["endings"]
+    return (
+        f"Question: {doc['context']}\n"
+        f"Choices:\n"
+        f"A. {e[0]}\n"
+        f"B. {e[1]}\n"
+        f"C. {e[2]}\n"
+        f"D. {e[3]}\n"
+        f"E. {e[4]}\n"
+        f"Answer:"
+    )
+
+
+DATASET_CONFIGS = {
+    "piqa": {
+        "load":          lambda: load_dataset("piqa", split="validation", trust_remote_code=True),
+        "format_prompt": format_piqa,
+        "option_map":    OPTION_MAP_2,
+        "get_gold":      lambda doc: OPTION_MAP_2[doc["label"]],
+        "options":       ["A", "B"],
+    },
+    "sciq": {
+        "load":          lambda: load_dataset("sciq", split="test", trust_remote_code=True),
+        "format_prompt": format_sciq,
+        "option_map":    OPTION_MAP_4,
+        "get_gold":      lambda doc: "D",   # correct_answer 항상 D
+        "options":       ["A", "B", "C", "D"],
+    },
+    "lex_glue": {
+        "load":          lambda: load_dataset("lex_glue", "case_hold", split="validation", trust_remote_code=True),
+        "format_prompt": format_lex_glue,
+        "option_map":    OPTION_MAP_5,
+        "get_gold":      lambda doc: OPTION_MAP_5[doc["label"]],
+        "options":       ["A", "B", "C", "D", "E"],
+    },
+}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset",    required=True, choices=list(DATASET_CONFIGS.keys()))
+    parser.add_argument("--model",      required=True)
+    parser.add_argument("--tokenizer",  default=None)
+    parser.add_argument("--max_length", type=int, default=512)
+    parser.add_argument("--limit",        type=int, default=None)
+    parser.add_argument("--quantization", default=None, choices=["8bit", "4bit"],
+                        help="BitsAndBytes 양자화: 8bit | 4bit (미지정 시 bfloat16 full precision)")
+    parser.add_argument("--tag", default=None,
+                        help="저장 파일명 prefix (예: trimllm_full → trimllm_full-{step}.txt). 미지정 시 full_step-{step}.txt")
+    args = parser.parse_args()
+
+    cfg = DATASET_CONFIGS[args.dataset]
+
+    # tokenizer 경로 자동 탐색 (eval_base.py 방식 동일)
+    tok_path = args.tokenizer
+    if tok_path is None:
+        config_file = os.path.join(args.model, "config.json")
+        if os.path.isdir(args.model) and os.path.exists(config_file):
+            with open(config_file) as f:
+                c = json.load(f)
+            name = c.get("_name_or_path")
+            if name and name not in (None, "None"):
+                tok_path = name
+                print(f"Tokenizer : {tok_path} (config에서 자동 탐색)")
+    if tok_path is None:
+        tok_path = args.model
+
+    print(f"Dataset      : {args.dataset}")
+    print(f"Model        : {args.model}")
+    print(f"Quantization : {args.quantization or 'none (bfloat16)'}")
+    print(f"Limit        : {args.limit or 'all'}")
+
+    tokenizer = AutoTokenizer.from_pretrained(tok_path)
+    tokenizer.pad_token = tokenizer.eos_token
+
+    bnb_config = build_bnb_config(args.quantization)
+    load_kwargs = dict(device_map="auto", local_files_only=os.path.isdir(args.model))
+    if bnb_config:
+        load_kwargs["quantization_config"] = bnb_config
+    else:
+        load_kwargs["dtype"] = torch.bfloat16
+
+    model = AutoModelForCausalLM.from_pretrained(args.model, **load_kwargs)
+    model.eval()
+
+    options = cfg["options"]
+    option_ids = {
+        opt: tokenizer(f" {opt}", add_special_tokens=False).input_ids[-1]
+        for opt in options
+    }
+    print(f"Option token ids: {option_ids}")
+    assert len(set(option_ids.values())) == len(options), \
+        f"옵션 토큰 중복: {option_ids}"
+
+    dataset = cfg["load"]()
+    if args.limit:
+        dataset = dataset.select(range(args.limit))
+
+    correct, total = 0, 0
+
+    for doc in tqdm(dataset, desc=f"Evaluating [{args.dataset}]"):
+        prompt = cfg["format_prompt"](doc)
+        gold   = cfg["get_gold"](doc)
+
+        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=args.max_length)
+        inputs = {k: v.to(model.device) for k, v in inputs.items()}
+
+        with torch.no_grad():
+            outputs = model(**inputs)
+
+        logits = outputs.logits[0, -1, :]
+        pred = max(options, key=lambda o: logits[option_ids[o]].item())
+
+        if pred == gold:
+            correct += 1
+        total += 1
+
+    acc = correct / total * 100
+    quant_tag = f"_{args.quantization}" if args.quantization else ""
+    result_str = (
+        f"\n=== Results [{args.dataset}] ===\n"
+        f"Model        : {args.model}\n"
+        f"Quantization : {args.quantization or 'none (bfloat16)'}\n"
+        f"Correct      : {correct} / {total}\n"
+        f"Accuracy     : {acc:.2f}%\n"
+    )
+    print(result_str)
+
+
+
+if __name__ == "__main__":
+    main()

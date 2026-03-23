@@ -1,0 +1,9 @@
+# 핵심 패키지 (torch는 별도 설치 필요 — 아래 setup_env.sh 참고)
+transformers==4.57.6
+peft==0.17.1
+accelerate==1.10.1
+datasets==2.18.0
+safetensors==0.4.3
+tokenizers==0.22.2
+huggingface_hub==0.36.2
+tqdm==4.66.2

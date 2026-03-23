@@ -1,0 +1,6 @@
+
+=== Results [lex_glue] ===
+Model        : /lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/output/layerdrop/1b/output_layerdrop_lex_glue_1b_forced-3_rec20_0318/checkpoint-6000
+Quantization : none (bfloat16)
+Correct      : 3460 / 3900
+Accuracy     : 88.72%

@@ -1,0 +1,6 @@
+
+=== Results [sciq] ===
+Model        : /lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/output/full/3b//output_full_sciq_3b_0314/checkpoint-276
+Quantization : none (bfloat16)
+Correct      : 998 / 1000
+Accuracy     : 99.80%

@@ -1,0 +1,56 @@
+[project]
+name = "medmcqa-env"
+version = "0.1.0"
+requires-python = "==3.10.*"
+dependencies = [
+    # ── PyTorch (cu128 index에서 설치) ─────────────────────────────────────────
+    "torch==2.8.0",
+    "triton==3.4.0",
+
+    # ── HuggingFace core ───────────────────────────────────────────────────────
+    "transformers==4.31.0",
+    "peft==0.3.0",
+    "accelerate==1.10.1",
+    "datasets==2.18.0",
+    "safetensors==0.4.3",
+    "tokenizers==0.13.3",
+    "huggingface_hub==0.22.2",
+
+    # ── 학습 유틸 ──────────────────────────────────────────────────────────────
+    "bitsandbytes==0.48.2",
+    "evaluate==0.4.1",
+    "sentencepiece==0.2.0",
+    "protobuf==4.25.3",
+
+    # ── 수치/과학 ──────────────────────────────────────────────────────────────
+    "numpy==1.26.4",
+    "scipy==1.13.0",
+    "scikit-learn==1.4.2",
+
+    # ── 시각화 ────────────────────────────────────────────────────────────────
+    "matplotlib==3.8.4",
+
+    # ── 로깅/실험 추적 ─────────────────────────────────────────────────────────
+    "wandb==0.16.6",
+    "tqdm==4.66.2",
+
+    # ── API ───────────────────────────────────────────────────────────────────
+    "openai==1.20.0",
+
+    # ── 평가 프레임워크 (lm-evaluation-harness git 고정 커밋) ───────────────────
+    "lm-eval @ git+https://github.com/EleutherAI/lm-evaluation-harness.git@d800e04dcb1ce96791d8b2926cf0cc7703d58457",
+]
+
+[tool.uv]
+# 이 프로젝트 자체는 설치하지 않음 (환경 패키지만 필요)
+package = false
+
+# torch / triton은 PyTorch 공식 cu128 인덱스에서 가져옴
+[tool.uv.sources]
+torch  = { index = "pytorch-cu128" }
+triton = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name     = "pytorch-cu128"
+url      = "https://download.pytorch.org/whl/cu128"
+explicit = true   # 이 인덱스는 torch/triton에만 사용, fallback 방지
