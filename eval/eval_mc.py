@@ -10,8 +10,10 @@ Usage:
 """
 
 import argparse
+import hashlib
 import json
 import os
+import random
 
 import torch
 
@@ -61,18 +63,35 @@ def format_piqa(doc):
         f"Answer:"
     )
 
+def _sciq_shuffle(doc):
+    seed = int(hashlib.md5(doc['question'].encode()).hexdigest(), 16) % (2**32)
+    rng = random.Random(seed)
+    choices = [doc['distractor1'], doc['distractor2'], doc['distractor3'], doc['correct_answer']]
+    indices = list(range(4))
+    rng.shuffle(indices)
+    shuffled = [choices[i] for i in indices]
+    correct_pos = indices.index(3)
+    return shuffled, correct_pos
+
+
 def format_sciq(doc):
+    shuffled, _ = _sciq_shuffle(doc)
     prefix = f"{doc['support']}\n" if doc["support"].strip() else ""
     return (
         f"{prefix}"
         f"Question: {doc['question']}\n"
         f"Choices:\n"
-        f"A. {doc['distractor1']}\n"
-        f"B. {doc['distractor2']}\n"
-        f"C. {doc['distractor3']}\n"
-        f"D. {doc['correct_answer']}\n"
+        f"A. {shuffled[0]}\n"
+        f"B. {shuffled[1]}\n"
+        f"C. {shuffled[2]}\n"
+        f"D. {shuffled[3]}\n"
         f"Answer:"
     )
+
+
+def get_gold_sciq(doc):
+    _, correct_pos = _sciq_shuffle(doc)
+    return OPTION_MAP_4[correct_pos]
 
 def format_lex_glue(doc):
     e = doc["endings"]
@@ -100,7 +119,7 @@ DATASET_CONFIGS = {
         "load":          lambda: load_dataset("sciq", split="test", trust_remote_code=True),
         "format_prompt": format_sciq,
         "option_map":    OPTION_MAP_4,
-        "get_gold":      lambda doc: "D",   # correct_answer 항상 D
+        "get_gold":      get_gold_sciq,
         "options":       ["A", "B", "C", "D"],
     },
     "lex_glue": {
@@ -155,9 +174,19 @@ def main():
     if bnb_config:
         load_kwargs["quantization_config"] = bnb_config
     else:
-        load_kwargs["dtype"] = torch.bfloat16
+        load_kwargs["torch_dtype"] = torch.bfloat16
 
-    model = AutoModelForCausalLM.from_pretrained(args.model, **load_kwargs)
+    # LoRA 체크포인트 감지: adapter_config.json이 있으면 PeftModel로 직접 로드
+    adapter_cfg_path = os.path.join(args.model, "adapter_config.json")
+    if os.path.exists(adapter_cfg_path):
+        with open(adapter_cfg_path) as f:
+            adapter_cfg = json.load(f)
+        base_model_path = adapter_cfg.get("base_model_name_or_path", tok_path)
+        from peft import PeftModel
+        base_model = AutoModelForCausalLM.from_pretrained(base_model_path, **load_kwargs)
+        model = PeftModel.from_pretrained(base_model, args.model)
+    else:
+        model = AutoModelForCausalLM.from_pretrained(args.model, **load_kwargs)
     model.eval()
 
     options = cfg["options"]

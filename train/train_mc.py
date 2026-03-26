@@ -8,7 +8,9 @@ Usage: run_train_mc.sh 로 실행 (직접 실행 시 아래 참고)
     --output_dir ./output_piqa_lora_1b ...
 """
 
+import hashlib
 import os
+import random
 import torch
 from dataclasses import dataclass, field
 from datasets import load_dataset
@@ -48,14 +50,26 @@ def format_piqa(doc):
     return prompt, answer
 
 
+def _sciq_shuffle(doc):
+    seed = int(hashlib.md5(doc['question'].encode()).hexdigest(), 16) % (2**32)
+    rng = random.Random(seed)
+    choices = [doc['distractor1'], doc['distractor2'], doc['distractor3'], doc['correct_answer']]
+    indices = list(range(4))
+    rng.shuffle(indices)
+    shuffled = [choices[i] for i in indices]
+    correct_pos = indices.index(3)  # correct_answer was at index 3
+    return shuffled, correct_pos
+
+
 def format_sciq(doc):
+    shuffled, correct_pos = _sciq_shuffle(doc)
     prefix = f"{doc['support']}\n" if doc["support"].strip() else ""
     prompt = (
         f"{prefix}Question: {doc['question']}\n"
-        f"Choices:\nA. {doc['distractor1']}\nB. {doc['distractor2']}\n"
-        f"C. {doc['distractor3']}\nD. {doc['correct_answer']}\nAnswer:"
+        f"Choices:\nA. {shuffled[0]}\nB. {shuffled[1]}\n"
+        f"C. {shuffled[2]}\nD. {shuffled[3]}\nAnswer:"
     )
-    answer = " D"  # correct_answer 항상 D
+    answer = f" {OPTION_MAP_4[correct_pos]}"
     return prompt, answer
 
 
@@ -157,7 +171,7 @@ def main():
     tokenizer.padding_side = "right"
 
     model = AutoModelForCausalLM.from_pretrained(
-        model_args.model_name_or_path, dtype=torch.bfloat16,
+        model_args.model_name_or_path, torch_dtype=torch.bfloat16,
     )
     model.config.use_cache = False
 

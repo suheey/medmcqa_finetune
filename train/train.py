@@ -94,7 +94,7 @@ def main():
     # model
     model = AutoModelForCausalLM.from_pretrained(
         model_args.model_name_or_path,
-        dtype=torch.bfloat16,
+        torch_dtype=torch.bfloat16,
     )
     model.config.use_cache = False
 

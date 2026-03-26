@@ -42,6 +42,29 @@ def load(metrics_dir, name):
     return df if not df.empty else None
 
 
+def fill_n_layers_remaining(eval_df, scan_df):
+    """n_layers_remaining이 비어 있으면 drop_iter + scan_df로 재구성."""
+    if eval_df is None:
+        return eval_df
+    if eval_df["n_layers_remaining"].notna().any():
+        return eval_df  # 이미 데이터 있음
+
+    # 초기 레이어 수: scan_df layer_idx max + 1
+    if scan_df is not None and not scan_df.empty:
+        initial_layers = int(scan_df["layer_idx"].max()) + 1
+    else:
+        initial_layers = None
+
+    if initial_layers is None or "drop_iter" not in eval_df.columns:
+        return eval_df
+
+    eval_df = eval_df.copy()
+    eval_df["n_layers_remaining"] = initial_layers - eval_df["drop_iter"].fillna(0).astype(int)
+    print(f"  [fill] n_layers_remaining 재구성: initial={initial_layers}, "
+          f"drop_iter range={eval_df['drop_iter'].min():.0f}–{eval_df['drop_iter'].max():.0f}")
+    return eval_df
+
+
 def savefig(fig, path, title=None):
     if title:
         fig.suptitle(title, fontsize=13, fontweight="bold", y=1.01)
@@ -208,19 +231,28 @@ def fig_scan_heatmap(scan_df, drop_df, out_dir):
     if scan_df is None:
         return
 
-    fig, axes = plt.subplots(1, 2, figsize=(16, 7))
+    # 데이터 있는 type만 추려서 패널 수 결정
+    available = [t for t in ["attn", "ffn"]
+                 if not scan_df[scan_df["type"] == t].empty]
+    if not available:
+        return
 
-    for ax, ltype in zip(axes, ["attn", "ffn"]):
+    ncols = len(available)
+    fig, axes = plt.subplots(1, ncols, figsize=(8 * ncols, 7),
+                             squeeze=False)
+    axes = axes[0]  # (ncols,)
+
+    for ax, ltype in zip(axes, available):
         sub = scan_df[scan_df["type"] == ltype].copy()
-        if sub.empty:
-            continue
 
         pivot = sub.pivot_table(index="layer_idx", columns="drop_iter",
                                 values="drop_cost", aggfunc="mean")
 
-        vmax = pivot.values[np.isfinite(pivot.values)].max()
-        vmin = pivot.values[np.isfinite(pivot.values)].min()
-        vabs = max(abs(vmax), abs(vmin))
+        finite_vals = pivot.values[np.isfinite(pivot.values)]
+        if len(finite_vals) == 0:
+            ax.set_visible(False)
+            continue
+        vabs = max(abs(finite_vals.max()), abs(finite_vals.min()))
 
         im = ax.imshow(pivot.values, aspect="auto",
                        cmap="RdYlGn_r", vmin=-vabs, vmax=vabs, origin="upper")
@@ -501,6 +533,9 @@ def main():
     drop_df   = load(mdir, "drop_events.csv")
     scan_df   = load(mdir, "layer_scan.csv")
     remain_df = load(mdir, "remaining_layers.csv")
+
+    # n_layers_remaining이 비어 있으면 drop_iter + scan_df로 자동 보완
+    eval_df = fill_n_layers_remaining(eval_df, scan_df)
 
     print("Generating figures...")
     fig_dashboard(step_df, eval_df, drop_df, remain_df, out_dir)

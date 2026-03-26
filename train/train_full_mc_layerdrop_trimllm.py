@@ -25,8 +25,10 @@ Drop 방식 (--drop_method):
 지원 datasets: piqa | sciq | lex_glue | medmcqa
 """
 
+import hashlib
 import json
 import os
+import random
 import shutil
 import torch
 import torch.nn as nn
@@ -60,6 +62,74 @@ except ImportError:
 # ── medmcqa 데이터 처리 ───────────────────────────────────────────────────────
 
 OPTION_MAP_4 = {0: "A", 1: "B", 2: "C", 3: "D"}
+OPTION_MAP_5 = {0: "A", 1: "B", 2: "C", 3: "D", 4: "E"}
+
+
+# ── eval 전용 format 함수 (prompt string만 반환, eval_mc.py 방식과 동일) ────────
+
+def _eval_format_piqa(doc):
+    return (f"Question: {doc['goal']}\n"
+            f"Choices:\nA. {doc['sol1']}\nB. {doc['sol2']}\nAnswer:")
+
+
+def _eval_sciq_shuffle(doc):
+    """question hash 기반 결정론적 shuffle (train_mc.py의 _sciq_shuffle과 동일)."""
+    seed = int(hashlib.md5(doc['question'].encode()).hexdigest(), 16) % (2 ** 32)
+    rng = random.Random(seed)
+    choices = [doc['distractor1'], doc['distractor2'],
+               doc['distractor3'], doc['correct_answer']]
+    indices = list(range(4))
+    rng.shuffle(indices)
+    return [choices[i] for i in indices], indices.index(3)
+
+
+def _eval_format_sciq(doc):
+    shuffled, _ = _eval_sciq_shuffle(doc)
+    prefix = f"{doc['support']}\n" if doc["support"].strip() else ""
+    return (f"{prefix}Question: {doc['question']}\n"
+            f"Choices:\nA. {shuffled[0]}\nB. {shuffled[1]}\n"
+            f"C. {shuffled[2]}\nD. {shuffled[3]}\nAnswer:")
+
+
+def _eval_get_gold_sciq(doc):
+    _, correct_pos = _eval_sciq_shuffle(doc)
+    return OPTION_MAP_4[correct_pos]
+
+
+def _eval_format_lex_glue(doc):
+    e = doc["endings"]
+    return (f"Question: {doc['context']}\n"
+            f"Choices:\nA. {e[0]}\nB. {e[1]}\nC. {e[2]}\nD. {e[3]}\nE. {e[4]}\nAnswer:")
+
+
+def _eval_format_medmcqa(doc):
+    return (f"Question: {doc['question']}\n"
+            f"Choices:\nA. {doc['opa']}\nB. {doc['opb']}\n"
+            f"C. {doc['opc']}\nD. {doc['opd']}\nAnswer:")
+
+
+EVAL_DATASET_CONFIGS = {
+    "piqa": {
+        "format_prompt": _eval_format_piqa,
+        "get_gold":      lambda doc: "A" if doc["label"] == 0 else "B",
+        "options":       ["A", "B"],
+    },
+    "sciq": {
+        "format_prompt": _eval_format_sciq,
+        "get_gold":      _eval_get_gold_sciq,
+        "options":       ["A", "B", "C", "D"],
+    },
+    "lex_glue": {
+        "format_prompt": _eval_format_lex_glue,
+        "get_gold":      lambda doc: OPTION_MAP_5[doc["label"]],
+        "options":       ["A", "B", "C", "D", "E"],
+    },
+    "medmcqa": {
+        "format_prompt": _eval_format_medmcqa,
+        "get_gold":      lambda doc: OPTION_MAP_4[doc["cop"]],
+        "options":       ["A", "B", "C", "D"],
+    },
+}
 
 
 def format_medmcqa(doc):
@@ -262,12 +332,23 @@ class TrimLLMLoggingCallback(TrainerCallback):
     """
     TrimLLM-compatible CSV metrics logging callback.
     - on_log: step loss / grad_norm / lr → step_metrics.csv
-    - on_evaluate: eval loss → eval_metrics.csv
+    - on_evaluate: eval loss + MC accuracy + n_layers_remaining → eval_metrics.csv
     """
 
-    def __init__(self, metrics_logger, drop_iter_ref):
-        self.logger       = metrics_logger
-        self.drop_iter_ref = drop_iter_ref  # mutable list [int] so _do_drop can update it
+    def __init__(self, metrics_logger, drop_iter_ref,
+                 raw_eval_dataset=None, tokenizer=None,
+                 eval_format_fn=None, eval_get_gold_fn=None, eval_options=None,
+                 already_dropped_ref=None, num_layers=None, max_length=512):
+        self.logger            = metrics_logger
+        self.drop_iter_ref     = drop_iter_ref
+        self.raw_eval          = raw_eval_dataset
+        self.tokenizer         = tokenizer
+        self.eval_format_fn    = eval_format_fn
+        self.eval_get_gold_fn  = eval_get_gold_fn
+        self.eval_options      = eval_options or []
+        self.already_dropped_ref = already_dropped_ref  # shared list with LayerDropCallback
+        self.num_layers        = num_layers
+        self.max_length        = max_length
 
     def on_log(self, args, state, control, logs=None, **kwargs):
         if logs is None or args.local_rank not in (-1, 0):
@@ -283,20 +364,65 @@ class TrimLLMLoggingCallback(TrainerCallback):
             learning_rate=logs.get("learning_rate"),
         )
 
-    def on_evaluate(self, args, state, control, metrics=None, **kwargs):
+    def on_evaluate(self, args, state, control, model=None, metrics=None, **kwargs):
         if metrics is None or args.local_rank not in (-1, 0):
             return
         eval_loss = metrics.get("eval_loss")
         if eval_loss is None:
             return
+
+        # MC accuracy
+        acc = None
+        if (self.raw_eval is not None and self.tokenizer is not None
+                and self.eval_format_fn is not None and model is not None):
+            acc = self._compute_mc_acc(model)
+
+        # n_layers_remaining
+        n_remaining = None
+        if self.already_dropped_ref is not None and self.num_layers is not None:
+            n_remaining = self.num_layers - len(self.already_dropped_ref)
+
         self.logger.log_eval(
             epoch=state.epoch or 0,
             step=state.global_step,
             eval_loss=eval_loss,
-            eval_acc=None,
+            eval_acc=acc,
             drop_iter=self.drop_iter_ref[0],
-            n_layers_remaining=None,
+            n_layers_remaining=n_remaining,
         )
+        if acc is not None:
+            print(f"\n[EvalMCAcc] epoch={state.epoch:.1f}  "
+                  f"acc={acc * 100:.2f}%  layers_remaining={n_remaining}")
+
+    def _compute_mc_acc(self, model):
+        base_model = model.module if hasattr(model, 'module') else model
+        device = next(base_model.parameters()).device
+
+        option_ids = {
+            opt: self.tokenizer(f" {opt}", add_special_tokens=False).input_ids[-1]
+            for opt in self.eval_options
+        }
+
+        correct = 0
+        total = 0
+        base_model.eval()
+        with torch.no_grad():
+            for doc in self.raw_eval:
+                prompt = self.eval_format_fn(doc)
+                gold   = self.eval_get_gold_fn(doc)
+                inputs = self.tokenizer(
+                    prompt, return_tensors="pt",
+                    truncation=True, max_length=self.max_length,
+                )
+                inputs = {k: v.to(device) for k, v in inputs.items()}
+                logits = base_model(**inputs).logits[0, -1, :]
+                pred = max(self.eval_options,
+                           key=lambda o: logits[option_ids[o]].item())
+                if pred == gold:
+                    correct += 1
+                total += 1
+
+        return correct / total if total > 0 else 0.0
 
 
 class EarlyStepCheckpointCallback(TrainerCallback):
@@ -316,7 +442,7 @@ class EarlyStepCheckpointCallback(TrainerCallback):
                 src = os.path.join(args.output_dir, f"checkpoint-{step}")
                 dst = os.path.join(args.output_dir, f"checkpoint-early-{step}")
                 if os.path.exists(src) and not os.path.exists(dst):
-                    shutil.copytree(src, dst)
+                    shutil.copytree(src, dst, dirs_exist_ok=True)
                     print(f"\n[EarlyCheckpoint] Protected: {dst}")
             self._protected.add(step)
         return control
@@ -349,6 +475,8 @@ class LayerDropTrimLLMCallback(TrainerCallback):
         drop_method="zerofreeze",
         metrics_logger=None,
         drop_iter_ref=None,
+        already_dropped=None,
+        forced_drop_idxs="",
     ):
         self.start_drop_epoch    = start_drop_epoch
         self.num_drops           = num_drops
@@ -360,8 +488,14 @@ class LayerDropTrimLLMCallback(TrainerCallback):
         self.drop_method         = drop_method
         self.metrics_logger      = metrics_logger
         self.drop_iter_ref       = drop_iter_ref  # mutable list shared with TrimLLMLoggingCallback
-        self.already_dropped     = []          # 순서가 있는 drop history
-        self.already_dropped_set = set()      # 빠른 membership check용
+        # already_dropped: TrimLLMLoggingCallback과 공유하는 리스트 (n_layers_remaining 계산용)
+        self.already_dropped     = already_dropped if already_dropped is not None else []
+        self.already_dropped_set = set(self.already_dropped)
+        # forced_drop_idxs: 지정 시 scan 없이 순서대로 drop
+        if forced_drop_idxs and str(forced_drop_idxs).strip():
+            self.forced_idxs = [int(x.strip()) for x in str(forced_drop_idxs).split(",") if x.strip()]
+        else:
+            self.forced_idxs = []
 
     def on_epoch_end(
         self,
@@ -386,85 +520,128 @@ class LayerDropTrimLLMCallback(TrainerCallback):
 
         drop_num = len(self.already_dropped) + 1
 
-        if is_main:
-            print(
-                f"\n[TrimLLM-Drop #{drop_num}] Scanning MLP importance after epoch "
-                f"{int(state.epoch)} ({self.scan_batches} eval batches)..."
-            )
-            print(f"  Already dropped layers: {self.already_dropped}")
-
-            batches = collect_eval_batches(
-                self.eval_dataset, self.data_collator, self.scan_batches, device
-            )
-
-            # baseline loss (전 layer 정상 상태)
-            base_model.eval()
-            baseline_total = 0.0
-            with torch.no_grad():
-                for batch in batches:
-                    baseline_total += base_model(**batch).loss.item()
-            baseline_loss = baseline_total / max(len(batches), 1)
-            # TrimLLM convention: acc_baseline = -baseline_loss (높을수록 좋음)
-            acc_baseline = -baseline_loss
-
-            scores = scan_mlp_drop_loss(
-                base_model, batches, self.num_layers, self.already_dropped_set
-            )
-            drop_idx = max(
-                (k for k in scores if k not in self.already_dropped_set),
-                key=scores.get,
-            )
-
-            print(f"\n[TrimLLM-Drop #{drop_num}] MLP Scan Results (-loss, 높을수록 drop 안전):")
-            for i, v in sorted(scores.items(), key=lambda x: -x[1]):
-                if i in self.already_dropped_set:
-                    marker = "  [already dropped]"
-                elif i == drop_idx:
-                    marker = "  ← DROP"
-                else:
-                    marker = ""
-                val_str = f"{v:.4f}" if v != float('-inf') else "  -inf"
-                print(f"  Layer {i:2d}: {val_str}{marker}")
-
-            # ── CSV logging (TrimLLM 호환) ──────────────────────────────────
-            if self.metrics_logger is not None:
-                for layer_idx, score in scores.items():
-                    if score == float('-inf'):
-                        continue  # already dropped 제외
-                    # drop_cost = baseline_loss - loss_when_dropped = -(score) - (-acc_baseline)
-                    drop_cost = acc_baseline - score  # positive = expensive, negative = cheap
-                    self.metrics_logger.log_layer_scan(
+        # ── forced_drop_idxs 모드: scan 없이 미리 지정된 순서대로 drop ──────
+        if self.forced_idxs:
+            forced_pos = len(self.already_dropped)
+            if forced_pos >= len(self.forced_idxs):
+                if is_main:
+                    print(f"\n[RandomDrop #{drop_num}] forced_idxs 소진 — drop 건너뜀")
+                return
+            drop_idx = self.forced_idxs[forced_pos]
+            if is_main:
+                print(
+                    f"\n[RandomDrop #{drop_num}] Forced drop after epoch {int(state.epoch)}: "
+                    f"layer {drop_idx}  (pre-specified order: {self.forced_idxs})"
+                )
+                print(f"  Already dropped layers: {self.already_dropped}")
+                score_path = os.path.join(
+                    self.output_dir,
+                    f"layer_drop_scores_epoch{int(state.epoch)}.json",
+                )
+                with open(score_path, "w") as f:
+                    json.dump(
+                        {
+                            "after_epoch": int(state.epoch),
+                            "drop_num": drop_num,
+                            "drop_idx": drop_idx,
+                            "already_dropped": list(self.already_dropped),
+                            "forced_order": self.forced_idxs,
+                            "mode": "random_forced",
+                        },
+                        f,
+                        indent=2,
+                    )
+                if self.metrics_logger is not None and self.drop_iter_ref is not None:
+                    self.metrics_logger.log_drop_event(
                         drop_iter=drop_num,
                         epoch=state.epoch,
-                        layer_idx=layer_idx,
-                        layer_type='ffn',
-                        acc=score,           # -loss_when_dropped (higher = safer)
-                        acc_baseline=acc_baseline,
+                        step=state.global_step,
+                        drop_type='ffn',
+                        dropped_layer_idx=drop_idx,
+                        drop_acc=None,
+                        total_attn_removed=0,
+                        total_ffn_removed=drop_num,
+                        attn_removed_list=[],
+                        ffn_removed_list=list(self.already_dropped) + [drop_idx],
+                        pre_drop_eval_acc=None,
                     )
-
-            # ── JSON 저장 (기존 호환) ────────────────────────────────────────
-            score_path = os.path.join(
-                self.output_dir,
-                f"layer_drop_scores_epoch{int(state.epoch)}.json",
-            )
-            with open(score_path, "w") as f:
-                json.dump(
-                    {
-                        "after_epoch": int(state.epoch),
-                        "drop_num": drop_num,
-                        "drop_idx": drop_idx,
-                        "already_dropped": list(self.already_dropped),
-                        "baseline_loss": baseline_loss,
-                        "scores": {
-                            str(k): (v if v != float('-inf') else None)
-                            for k, v in scores.items()
-                        },
-                    },
-                    f,
-                    indent=2,
-                )
+                    self.drop_iter_ref[0] = drop_num
         else:
-            drop_idx = 0  # broadcast로 덮어씌워짐
+            # ── TrimLLM 모드: scan 기반 layer 선택 ───────────────────────────
+            if is_main:
+                print(
+                    f"\n[TrimLLM-Drop #{drop_num}] Scanning MLP importance after epoch "
+                    f"{int(state.epoch)} ({self.scan_batches} eval batches)..."
+                )
+                print(f"  Already dropped layers: {self.already_dropped}")
+
+                batches = collect_eval_batches(
+                    self.eval_dataset, self.data_collator, self.scan_batches, device
+                )
+
+                # baseline loss (전 layer 정상 상태)
+                base_model.eval()
+                baseline_total = 0.0
+                with torch.no_grad():
+                    for batch in batches:
+                        baseline_total += base_model(**batch).loss.item()
+                baseline_loss = baseline_total / max(len(batches), 1)
+                acc_baseline = -baseline_loss
+
+                scores = scan_mlp_drop_loss(
+                    base_model, batches, self.num_layers, self.already_dropped_set
+                )
+                drop_idx = max(
+                    (k for k in scores if k not in self.already_dropped_set),
+                    key=scores.get,
+                )
+
+                print(f"\n[TrimLLM-Drop #{drop_num}] MLP Scan Results (-loss, 높을수록 drop 안전):")
+                for i, v in sorted(scores.items(), key=lambda x: -x[1]):
+                    if i in self.already_dropped_set:
+                        marker = "  [already dropped]"
+                    elif i == drop_idx:
+                        marker = "  ← DROP"
+                    else:
+                        marker = ""
+                    val_str = f"{v:.4f}" if v != float('-inf') else "  -inf"
+                    print(f"  Layer {i:2d}: {val_str}{marker}")
+
+                if self.metrics_logger is not None:
+                    for layer_idx, score in scores.items():
+                        if score == float('-inf'):
+                            continue
+                        self.metrics_logger.log_layer_scan(
+                            drop_iter=drop_num,
+                            epoch=state.epoch,
+                            layer_idx=layer_idx,
+                            layer_type='ffn',
+                            acc=score,
+                            acc_baseline=acc_baseline,
+                        )
+
+                score_path = os.path.join(
+                    self.output_dir,
+                    f"layer_drop_scores_epoch{int(state.epoch)}.json",
+                )
+                with open(score_path, "w") as f:
+                    json.dump(
+                        {
+                            "after_epoch": int(state.epoch),
+                            "drop_num": drop_num,
+                            "drop_idx": drop_idx,
+                            "already_dropped": list(self.already_dropped),
+                            "baseline_loss": baseline_loss,
+                            "scores": {
+                                str(k): (v if v != float('-inf') else None)
+                                for k, v in scores.items()
+                            },
+                        },
+                        f,
+                        indent=2,
+                    )
+            else:
+                drop_idx = 0  # broadcast로 덮어씌워짐
 
         # 모든 rank에 drop_idx 동기화
         if dist.is_initialized():
@@ -478,8 +655,8 @@ class LayerDropTrimLLMCallback(TrainerCallback):
         self.already_dropped_set.add(drop_idx)
 
         if is_main:
-            # drop event CSV logging
-            if self.metrics_logger is not None:
+            # drop event CSV logging (TrimLLM 모드만; forced 모드는 위에서 이미 처리)
+            if not self.forced_idxs and self.metrics_logger is not None:
                 drop_score = scores.get(drop_idx, None)
                 self.metrics_logger.log_drop_event(
                     drop_iter=drop_num,
@@ -494,12 +671,12 @@ class LayerDropTrimLLMCallback(TrainerCallback):
                     ffn_removed_list=list(self.already_dropped),
                     pre_drop_eval_acc=acc_baseline,
                 )
-                # drop_iter_ref 업데이트
                 if self.drop_iter_ref is not None:
                     self.drop_iter_ref[0] = drop_num
 
+            tag = "RandomDrop" if self.forced_idxs else "TrimLLM-Drop"
             print(
-                f"[TrimLLM-Drop #{len(self.already_dropped)}] "
+                f"[{tag} #{len(self.already_dropped)}] "
                 f"Dropped MLP at layer {drop_idx} ({self.drop_method}). "
                 f"Total dropped: {self.already_dropped}\n"
             )
@@ -530,6 +707,10 @@ class ModelArguments:
         default=50,
         metadata={"help": "importance scan에 사용할 eval 배치 수 (기본값 50)"},
     )
+    forced_drop_idxs: str = field(
+        default="",
+        metadata={"help": "강제 drop 순서 (쉼표 구분 layer index, 예: '11,5,9'). 지정 시 scan 없이 순서대로 drop."},
+    )
 
 
 @dataclass
@@ -552,7 +733,7 @@ def main():
     tokenizer.padding_side = "right"
 
     model = AutoModelForCausalLM.from_pretrained(
-        model_args.model_name_or_path, dtype=torch.bfloat16,
+        model_args.model_name_or_path, torch_dtype=torch.bfloat16,
     )
     model.config.use_cache = False
     model.config._name_or_path = model_args.model_name_or_path
@@ -570,26 +751,48 @@ def main():
         f"Num drops: {model_args.num_drops}  |  "
         f"Drop method: {model_args.drop_method}"
     )
-    print("Selection method: TrimLLM-style (argmax eval-loss impact) — 나중 layer 먼저 선택")
+    if model_args.forced_drop_idxs:
+        forced_list = [int(x.strip()) for x in model_args.forced_drop_idxs.split(",") if x.strip()]
+        print(f"Selection method: FORCED (random/pre-specified) → {forced_list}")
+    else:
+        print("Selection method: TrimLLM-style (argmax eval-loss impact) — 나중 layer 먼저 선택")
 
     train_dataset, eval_dataset = load_all_datasets(
         model_args.dataset, tokenizer, data_args.max_length
     )
 
+    # raw eval dataset (tokenize 전) — MC accuracy 계산용
+    _, raw_eval_dataset = load_mc_dataset(model_args.dataset)
+    eval_cfg = EVAL_DATASET_CONFIGS[model_args.dataset]
+
     data_collator = lambda batch: collate_fn(batch, tokenizer)
 
     # TrimLLM-compatible metrics logger (CSV)
-    local_rank = training_args.local_rank if hasattr(training_args, 'local_rank') else -1
+    # training_args.local_rank는 DDP 초기화 전엔 -1이므로 환경변수를 직접 읽는다
+    import os as _os
+    local_rank = int(_os.environ.get("LOCAL_RANK", -1))
     metrics_logger = TrimLLMMetricsLogger(
         output_dir=training_args.output_dir,
         task_name=model_args.dataset,
         local_rank=local_rank,
     )
-    drop_iter_ref = [0]  # mutable reference shared between callbacks
+    drop_iter_ref    = [0]   # mutable int ref: TrimLLMLoggingCallback ↔ LayerDropCallback
+    already_dropped  = []    # mutable list ref: TrimLLMLoggingCallback ↔ LayerDropCallback
 
     callbacks = [
         EarlyStepCheckpointCallback(save_steps=(50, 100)),
-        TrimLLMLoggingCallback(metrics_logger=metrics_logger, drop_iter_ref=drop_iter_ref),
+        TrimLLMLoggingCallback(
+            metrics_logger=metrics_logger,
+            drop_iter_ref=drop_iter_ref,
+            raw_eval_dataset=raw_eval_dataset,
+            tokenizer=tokenizer,
+            eval_format_fn=eval_cfg["format_prompt"],
+            eval_get_gold_fn=eval_cfg["get_gold"],
+            eval_options=eval_cfg["options"],
+            already_dropped_ref=already_dropped,
+            num_layers=num_layers,
+            max_length=data_args.max_length,
+        ),
         LayerDropTrimLLMCallback(
             start_drop_epoch=model_args.start_drop_epoch,
             num_drops=model_args.num_drops,
@@ -601,6 +804,8 @@ def main():
             drop_method=model_args.drop_method,
             metrics_logger=metrics_logger,
             drop_iter_ref=drop_iter_ref,
+            already_dropped=already_dropped,
+            forced_drop_idxs=model_args.forced_drop_idxs,
         ),
     ]
 

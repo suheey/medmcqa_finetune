@@ -2,6 +2,9 @@
 # PyTorch cu128 wheel이 CUDA 라이브러리를 포함 → python:slim으로 충분
 FROM python:3.10-slim
 
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
 # ── OS 패키지 + Node.js (Claude Code 용) ──────────────────────────────────────
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \

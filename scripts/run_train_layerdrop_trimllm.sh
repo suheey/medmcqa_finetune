@@ -189,7 +189,7 @@ ${PYTHON} -m torch.distributed.run \
     --save_steps 500 \
     --save_total_limit 5 \
     --max_length 512 \
-    --ddp_find_unused_parameters false \
+    --ddp_find_unused_parameters true \
     --report_to none \
     --start_drop_epoch "${START_DROP_EPOCH}" \
     --num_drops "${NUM_DROPS}" \

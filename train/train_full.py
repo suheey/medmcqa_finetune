@@ -123,7 +123,7 @@ def main():
     # model (full fine-tuning, no LoRA)
     model = AutoModelForCausalLM.from_pretrained(
         model_args.model_name_or_path,
-        dtype=torch.bfloat16,
+        torch_dtype=torch.bfloat16,
     )
     model.config.use_cache = False
     model.config._name_or_path = model_args.model_name_or_path  # 체크포인트에서 tokenizer 자동 탐색용
