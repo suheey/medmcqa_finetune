@@ -1,0 +1,5 @@
+
+=== Results (validation) ===
+Model   : /nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune-results/output/elastic/phase5/pruned_thr0.05_0327_output_elastic_piqa_1b_l0.5_ht0.0_0327/pruned_model
+Correct : 1496 / 4183
+Accuracy: 35.76%

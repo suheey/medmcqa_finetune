@@ -1,5 +1,5 @@
 #!/bin/bash
-# run_train_full_mc_7b.sh — 7b Full Fine-Tuning (piqa / sciq / lex_glue / medmcqa)
+# run_train_full_mc_7b.sh — 7b Full Fine-Tuning (piqa / lex_glue / medmcqa)
 #
 # 메모리 전략: Adafactor optimizer
 #   AdamW fp32 상태 ~27GB → Adafactor ~100MB
@@ -8,7 +8,7 @@
 # Usage:
 #   bash run_train_full_mc_7b.sh <dataset> [date_tag]
 #
-#   dataset : piqa | sciq | lex_glue | medmcqa
+#   dataset : piqa | lex_glue | medmcqa
 #   date_tag: 폴더명 suffix (기본값: 오늘 날짜 MMDD)
 #
 # Examples:
@@ -31,15 +31,15 @@ fi
 # ── 데이터셋 선택 ──────────────────────────────────────────────────────────────
 DATASET="${1:-}"
 if [ -z "${DATASET}" ]; then
-    echo "ERROR: dataset을 지정하세요. piqa | sciq | lex_glue | medmcqa"
+    echo "ERROR: dataset을 지정하세요. piqa | lex_glue | medmcqa"
     echo "Usage: bash run_train_full_mc_7b.sh <dataset> [date_tag]"
     exit 1
 fi
 
 case "${DATASET}" in
-    piqa|sciq|lex_glue|medmcqa) ;;
+    piqa|lex_glue|medmcqa) ;;
     *)
-        echo "ERROR: 지원하지 않는 dataset '${DATASET}'. piqa | sciq | lex_glue | medmcqa 중 선택하세요."
+        echo "ERROR: 지원하지 않는 dataset '${DATASET}'. piqa | lex_glue | medmcqa 중 선택하세요."
         exit 1
         ;;
 esac

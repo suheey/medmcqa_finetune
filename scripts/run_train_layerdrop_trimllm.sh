@@ -9,7 +9,7 @@
 # Usage:
 #   bash run_train_layerdrop_trimllm.sh <dataset> [model_size] [num_drops] [recovery_epochs] [date_tag] [drop_method]
 #
-#   dataset        : piqa | sciq | lex_glue | medmcqa
+#   dataset        : piqa | lex_glue | medmcqa
 #   model_size     : 1b (기본값) | 3b | 7b
 #   num_drops      : 총 drop할 MLP layer 수 (기본값 1)
 #                    start_drop_epoch(=1)부터 매 epoch 1개씩 drop
@@ -49,15 +49,15 @@ fi
 # ── 데이터셋 선택 ──────────────────────────────────────────────────────────────
 DATASET="${1:-}"
 if [ -z "${DATASET}" ]; then
-    echo "ERROR: dataset을 지정하세요. piqa | sciq | lex_glue | medmcqa"
+    echo "ERROR: dataset을 지정하세요. piqa | lex_glue | medmcqa"
     echo "Usage: bash run_train_layerdrop_trimllm.sh <dataset> [1b|3b|7b] [num_drops] [recovery_epochs] [date_tag] [drop_method]"
     exit 1
 fi
 
 case "${DATASET}" in
-    piqa|sciq|lex_glue|medmcqa) ;;
+    piqa|lex_glue|medmcqa) ;;
     *)
-        echo "ERROR: 지원하지 않는 dataset '${DATASET}'. piqa | sciq | lex_glue | medmcqa 중 선택하세요."
+        echo "ERROR: 지원하지 않는 dataset '${DATASET}'. piqa | lex_glue | medmcqa 중 선택하세요."
         exit 1
         ;;
 esac

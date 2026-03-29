@@ -1,10 +1,10 @@
 #!/bin/bash
-# run_train_mc.sh — PIQA / SciQ / LexGLUE / MedMCQA LoRA Fine-Tuning
+# run_train_mc.sh — PIQA / LexGLUE / MedMCQA LoRA Fine-Tuning
 #
 # Usage:
 #   bash run_train_mc.sh <dataset> [model_size] [date_tag]
 #
-#   dataset   : piqa | sciq | lex_glue | medmcqa
+#   dataset   : piqa | lex_glue | medmcqa
 #   model_size: 1b (기본값) | 3b | 7b
 #   date_tag  : 폴더명 suffix (기본값: 오늘 날짜 MMDD)
 #
@@ -12,12 +12,13 @@
 #   bash run_train_mc.sh piqa 1b 0315
 #   bash run_train_mc.sh piqa 7b 0315
 #   bash run_train_mc.sh medmcqa 7b 0315
-#   MASTER_PORT=29501 bash run_train_mc.sh sciq 7b 0315
+#   MASTER_PORT=29501 bash run_train_mc.sh lex_glue 7b 0315
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+RESULTS_DIR="${RESULTS_DIR:-/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune-results}"
 
 if [ -z "${PYTHON:-}" ]; then
     if   [ -x "/opt/venv/bin/python" ];                then PYTHON="/opt/venv/bin/python"
@@ -30,15 +31,15 @@ fi
 # ── 데이터셋 선택 ──────────────────────────────────────────────────────────────
 DATASET="${1:-}"
 if [ -z "${DATASET}" ]; then
-    echo "ERROR: dataset을 지정하세요. piqa | sciq | lex_glue | medmcqa"
+    echo "ERROR: dataset을 지정하세요. piqa | lex_glue | medmcqa"
     echo "Usage: bash run_train_mc.sh <dataset> [1b|3b|7b] [date_tag]"
     exit 1
 fi
 
 case "${DATASET}" in
-    piqa|sciq|lex_glue|medmcqa) ;;
+    piqa|lex_glue|medmcqa) ;;
     *)
-        echo "ERROR: 지원하지 않는 dataset '${DATASET}'. piqa | sciq | lex_glue | medmcqa 중 선택하세요."
+        echo "ERROR: 지원하지 않는 dataset '${DATASET}'. piqa | lex_glue | medmcqa 중 선택하세요."
         exit 1
         ;;
 esac
@@ -76,8 +77,8 @@ fi
 
 # ── 출력/로그 경로 ─────────────────────────────────────────────────────────────
 DATE_TAG="${3:-$(date +%m%d)}"
-OUTPUT_DIR="${PROJECT_DIR}/output/lora/${MODEL_SIZE}/${DATASET}/output_lora_${DATASET}_${MODEL_SIZE}_${DATE_TAG}"
-LOG_DIR="${PROJECT_DIR}/logs/lora/${MODEL_SIZE}/${DATASET}/logs_lora_${DATASET}_${MODEL_SIZE}_${DATE_TAG}"
+OUTPUT_DIR="${RESULTS_DIR}/output/lora/${MODEL_SIZE}/${DATASET}/output_lora_${DATASET}_${MODEL_SIZE}_${DATE_TAG}"
+LOG_DIR="${RESULTS_DIR}/logs/lora/${MODEL_SIZE}/${DATASET}/logs_lora_${DATASET}_${MODEL_SIZE}_${DATE_TAG}"
 mkdir -p "${OUTPUT_DIR}" "${LOG_DIR}"
 
 # ── GPU 수 ─────────────────────────────────────────────────────────────────────

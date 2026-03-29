@@ -1,6 +1,6 @@
 #!/bin/bash
 # run_all_trimllm_0318.sh — layerdrop_trimllm 전체 실험 순차 실행
-# 1b/3b × drop1/2/3 × piqa/sciq/lex_glue/medmcqa (총 24개)
+# 1b/3b × drop1/2/3 × piqa/lex_glue/medmcqa (총 18개)
 # 하나 실패해도 나머지 실험은 계속 실행됨
 
 set -uo pipefail
@@ -31,38 +31,32 @@ run() {
 {
 # ── 1b ──────────────────────────────────────────────────────────────────────
 run piqa     1b 1
-run sciq     1b 1
 run lex_glue 1b 1
 run medmcqa  1b 1
 
 run piqa     1b 2
-run sciq     1b 2
 run lex_glue 1b 2
 run medmcqa  1b 2
 
 run piqa     1b 3
-run sciq     1b 3
 run lex_glue 1b 3
 run medmcqa  1b 3
 
 # ── 3b ──────────────────────────────────────────────────────────────────────
 run piqa     3b 1
-run sciq     3b 1
 run lex_glue 3b 1
 run medmcqa  3b 1
 
 run piqa     3b 2
-run sciq     3b 2
 run lex_glue 3b 2
 run medmcqa  3b 2
 
 run piqa     3b 3
-run sciq     3b 3
 run lex_glue 3b 3
 run medmcqa  3b 3
 
 echo "========================================"
-echo "  [$(date '+%Y-%m-%d %H:%M:%S')] ALL DONE (24 experiments)"
+echo "  [$(date '+%Y-%m-%d %H:%M:%S')] ALL DONE (18 experiments)"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo "  FAILED (${#FAILED[@]}):"
     for f in "${FAILED[@]}"; do echo "    - ${f}"; done

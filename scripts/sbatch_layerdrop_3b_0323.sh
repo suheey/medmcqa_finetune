@@ -23,14 +23,11 @@ chmod -R 777 "${PROJECT_ROOT}/.cache/huggingface/" 2>/dev/null || true
 
 bash "${SCRIPT_DIR}/run_train_layerdrop.sh"          medmcqa  3b zerofreeze 20 0323 -1 "-3,-4" && \
 bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  piqa     3b 1 20 0323 && \
-bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  sciq     3b 1 20 0323 && \
 bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  lex_glue 3b 1 20 0323 && \
 bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  medmcqa  3b 1 20 0323 && \
 bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  piqa     3b 2 20 0323 && \
-bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  sciq     3b 2 20 0323 && \
 bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  lex_glue 3b 2 20 0323 && \
 bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  medmcqa  3b 2 20 0323 && \
 bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  piqa     3b 3 20 0323 && \
-bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  sciq     3b 3 20 0323 && \
 bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  lex_glue 3b 3 20 0323 && \
 bash "${SCRIPT_DIR}/run_train_layerdrop_trimllm.sh"  medmcqa  3b 3 20 0323

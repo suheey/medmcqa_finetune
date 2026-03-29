@@ -75,20 +75,6 @@ eval_dir \
     "piqa" \
     "${PROJECT_DIR}/models/Llama-3.2-3B"
 
-# ── sciq 1b ───────────────────────────────────────────────────────────────────
-eval_dir \
-    "${PROJECT_DIR}/output/full/1b/output_full_sciq_1b_0314" \
-    "${PROJECT_DIR}/logs/full/1b/logs_full_sciq_1b_0314" \
-    "sciq" \
-    "${PROJECT_DIR}/models/Llama-3.2-1B"
-
-# ── sciq 3b ───────────────────────────────────────────────────────────────────
-eval_dir \
-    "${PROJECT_DIR}/output/full/3b/output_full_sciq_3b_0314" \
-    "${PROJECT_DIR}/logs/full/3b/logs_full_sciq_3b_0314" \
-    "sciq" \
-    "${PROJECT_DIR}/models/Llama-3.2-3B"
-
 # ── lex_glue 3b ───────────────────────────────────────────────────────────────
 eval_dir \
     "${PROJECT_DIR}/output/full/3b/output_full_lex_glue_3b_0314" \

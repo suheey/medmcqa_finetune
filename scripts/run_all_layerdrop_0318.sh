@@ -1,9 +1,9 @@
 #!/bin/bash
 # run_all_layerdrop_0318.sh — layerdrop 전체 실험 순차 실행
-# 1b forced(-3,-4) × 4datasets
-# 3b forced(-3) × 4datasets
-# 3b forced(-3,-4) × 4datasets
-# 총 12개
+# 1b forced(-3,-4) × 3datasets
+# 3b forced(-3) × 3datasets
+# 3b forced(-3,-4) × 3datasets
+# 총 9개
 # 하나 실패해도 나머지 실험은 계속 실행됨
 
 set -uo pipefail
@@ -42,24 +42,21 @@ run() {
 {
 # ── 1b forced(-3,-4) ─────────────────────────────────────────────────────────
 run piqa     1b -1 "-3,-4"
-run sciq     1b -1 "-3,-4"
 run lex_glue 1b -1 "-3,-4"
 run medmcqa  1b -1 "-3,-4"
 
 # ── 3b forced(-3) ────────────────────────────────────────────────────────────
 run piqa     3b -3
-run sciq     3b -3
 run lex_glue 3b -3
 run medmcqa  3b -3
 
 # ── 3b forced(-3,-4) ─────────────────────────────────────────────────────────
 run piqa     3b -1 "-3,-4"
-run sciq     3b -1 "-3,-4"
 run lex_glue 3b -1 "-3,-4"
 run medmcqa  3b -1 "-3,-4"
 
 echo "========================================"
-echo "  [$(date '+%Y-%m-%d %H:%M:%S')] ALL DONE (12 experiments)"
+echo "  [$(date '+%Y-%m-%d %H:%M:%S')] ALL DONE (9 experiments)"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo "  FAILED (${#FAILED[@]}):"
     for f in "${FAILED[@]}"; do echo "    - ${f}"; done

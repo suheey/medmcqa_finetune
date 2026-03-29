@@ -29,7 +29,7 @@ fi
 # ── 인자 파싱 (run_train_layerdrop_trimllm.sh와 동일 순서) ────────────────────
 DATASET="${1:-}"
 if [ -z "${DATASET}" ]; then
-    echo "ERROR: dataset을 지정하세요. piqa | sciq | lex_glue | medmcqa"
+    echo "ERROR: dataset을 지정하세요. piqa | lex_glue | medmcqa"
     echo "Usage: bash run_train_layerdrop_trimllm_random.sh <dataset> [1b|3b|7b] [num_drops] [recovery_epochs] [date_tag] [drop_method]"
     exit 1
 fi

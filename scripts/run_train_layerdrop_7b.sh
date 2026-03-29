@@ -7,7 +7,7 @@
 # Usage:
 #   bash run_train_layerdrop_7b.sh <dataset> [drop_method] [recovery_epochs] [date_tag]
 #
-#   dataset        : piqa | sciq | lex_glue | medmcqa
+#   dataset        : piqa | lex_glue | medmcqa
 #   drop_method    : zerofreeze (기본값) | identity (TrimLLM 방식)
 #   recovery_epochs: drop 후 추가 학습 epoch 수 (기본값 2)
 #   date_tag       : 폴더명 suffix (기본값: 오늘 날짜 MMDD)
@@ -33,13 +33,13 @@ fi
 # ── 데이터셋 선택 ──────────────────────────────────────────────────────────────
 DATASET="${1:-}"
 if [ -z "${DATASET}" ]; then
-    echo "ERROR: dataset을 지정하세요. piqa | sciq | lex_glue | medmcqa"
+    echo "ERROR: dataset을 지정하세요. piqa | lex_glue | medmcqa"
     echo "Usage: bash run_train_layerdrop_7b.sh <dataset> [zerofreeze|identity] [recovery_epochs] [date_tag]"
     exit 1
 fi
 
 case "${DATASET}" in
-    piqa|sciq|lex_glue|medmcqa) ;;
+    piqa|lex_glue|medmcqa) ;;
     *)
         echo "ERROR: 지원하지 않는 dataset '${DATASET}'."
         exit 1

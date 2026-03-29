@@ -32,7 +32,6 @@ infer_dataset() {
     local name="$1"
     if   [[ "${name}" == *"medmcqa"* ]]; then echo "medmcqa"
     elif [[ "${name}" == *"piqa"*    ]]; then echo "piqa"
-    elif [[ "${name}" == *"sciq"*    ]]; then echo "sciq"
     elif [[ "${name}" == *"lex_glue"* ]]; then echo "lex_glue"
     else echo ""
     fi

@@ -93,6 +93,17 @@ def get_gold_sciq(doc):
     _, correct_pos = _sciq_shuffle(doc)
     return OPTION_MAP_4[correct_pos]
 
+def format_medmcqa(doc):
+    return (
+        f"Question: {doc['question']}\n"
+        f"Choices:\n"
+        f"A. {doc['opa']}\n"
+        f"B. {doc['opb']}\n"
+        f"C. {doc['opc']}\n"
+        f"D. {doc['opd']}\n"
+        f"Answer:"
+    )
+
 def format_lex_glue(doc):
     e = doc["endings"]
     return (
@@ -120,6 +131,13 @@ DATASET_CONFIGS = {
         "format_prompt": format_sciq,
         "option_map":    OPTION_MAP_4,
         "get_gold":      get_gold_sciq,
+        "options":       ["A", "B", "C", "D"],
+    },
+    "medmcqa": {
+        "load":          lambda: load_dataset("medmcqa", split="validation", trust_remote_code=True),
+        "format_prompt": format_medmcqa,
+        "option_map":    OPTION_MAP_4,
+        "get_gold":      lambda doc: OPTION_MAP_4[doc["cop"]],
         "options":       ["A", "B", "C", "D"],
     },
     "lex_glue": {

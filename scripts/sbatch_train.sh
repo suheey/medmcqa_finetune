@@ -43,7 +43,7 @@ NGPU="${NGPU:-1}"
 
 # ── 인자 파싱 ──────────────────────────────────────────────────────────────────
 TRAIN_TYPE="${1:-lora}"    # lora | full | layerdrop
-DATASET="${2:-medmcqa}"    # piqa | sciq | lex_glue | medmcqa
+DATASET="${2:-medmcqa}"    # piqa | lex_glue | medmcqa
 MODEL_SIZE="${3:-3b}"      # 1b | 3b | 7b
 
 echo "========================================"
