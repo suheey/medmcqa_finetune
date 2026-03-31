@@ -1,6 +1,0 @@
-
-=== Results [lex_glue] ===
-Model        : /lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/output/lora/3b//output_lex_glue_lora_3b/checkpoint-2112
-Quantization : none (bfloat16)
-Correct      : 3224 / 3900
-Accuracy     : 82.67%

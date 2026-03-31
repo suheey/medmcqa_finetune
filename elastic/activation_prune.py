@@ -64,7 +64,17 @@ def parse_args():
     p.add_argument("--eval_samples", type=int, default=0,
                    help="pruning 후 평가할 샘플 수 (0=전체 eval set)")
     p.add_argument("--adaptive", action="store_true",
-                   help="레이어별 중요도 차등 적용 (early 많이, late 조금 drop)")
+                   help="레이어별 중요도 차등 적용 (early 많이, late 조금 drop) [heuristic]")
+    p.add_argument("--adaptive_method", type=str, default=None,
+                   choices=["heuristic", "median", "top10", "alive"],
+                   help="data-driven adaptive method: "
+                        "median=레이어 중앙 활성값, "
+                        "top10=상위10%% 평균, "
+                        "alive=활성 neuron 비율. "
+                        "지정 시 --adaptive 자동 적용.")
+    p.add_argument("--reverse_weights", action="store_true",
+                   help="activity weight 반전: activity 높은 레이어를 더 많이 drop "
+                        "(기본은 activity 낮은 레이어를 더 많이 drop)")
     return p.parse_args()
 
 
@@ -101,6 +111,15 @@ EVAL_FORMAT = {
         ),
         "gold":   lambda d: OPTION_MAP_4[d["cop"]],
         "options": ["A", "B", "C", "D"],
+    },
+    "pubmedqa": {
+        "format": lambda d: (
+            "Context: " + " ".join(d["context"]["contexts"]) + "\n"
+            f"Question: {d['question']}\n"
+            "Choices:\nA. yes\nB. no\nC. maybe\nAnswer:"
+        ),
+        "gold":   lambda d: {"yes": "A", "no": "B", "maybe": "C"}[d["final_decision"]],
+        "options": ["A", "B", "C"],
     },
 }
 
@@ -154,6 +173,86 @@ def get_adaptive_keep_ratios(n_layers: int, global_drop_pct: float,
         layer_drop_pct = min(global_drop_pct * w, 90.0)
         keep_ratios[li] = max(1.0 - layer_drop_pct / 100.0, min_keep)
     return keep_ratios
+
+
+# ── Data-driven rank-weighted global pruning ─────────────────────────────────
+
+def get_global_rankweighted_keep(scores: dict, global_drop_pct: float,
+                                  method: str, min_keep_ratio: float = 0.10,
+                                  reverse: bool = False) -> dict:
+    """
+    Rank-weighted global pruning.
+
+    "어떤 neuron을 자를지" → 레이어 내 rank (scale 무관, MAV 낮은 것 drop)
+    "레이어를 얼마나 자를지" → 레이어 전체 활성화 수준 (data-driven)
+
+    method:
+      median : 레이어 MAV 중앙값  — 전형적 neuron 활성 수준
+      top10  : 상위 10% MAV 평균 — 레이어 최대 기여 잠재력
+      alive  : mean * 5% 초과 비율 — 살아있는 neuron 가동률
+
+    reverse=True : activity 높은 layer를 더 많이 drop (late layer 집중)
+
+    Returns: {layer_idx: [keep_indices]}
+    """
+    # Step 1: 레이어 내 rank 정규화 → [0, 1]  (0=최하위, 1=최상위)
+    rank_scores = {}
+    for li, s in scores.items():
+        ranks = np.argsort(np.argsort(s)).astype(float)
+        r = ranks / max(len(s) - 1, 1)
+        rank_scores[li] = r  # MAV 낮은 것 = 낮은 score = drop 대상
+
+    # Step 2: 레이어 activity 측정 (방법별)
+    activity = {}
+    for li, s in scores.items():
+        if method == "median":
+            activity[li] = float(np.median(s))
+        elif method == "top10":
+            k = max(1, int(len(s) * 0.10))
+            activity[li] = float(np.sort(s)[::-1][:k].mean())
+        elif method == "alive":
+            threshold = float(np.mean(s)) * 0.05
+            activity[li] = float((s > threshold).mean())
+        else:
+            raise ValueError(f"Unknown method: {method}")
+
+    # Step 3: activity → [0.3, 3.0] weight
+    #   reverse=False (기본): activity 낮음 → weight 낮음 → 더 많이 잘림 (early layer 더 drop)
+    #   reverse=True:         activity 높음 → weight 낮음 → 더 많이 잘림 (late layer 더 drop)
+    a_vals = list(activity.values())
+    a_min, a_max = min(a_vals), max(a_vals)
+    a_range = a_max - a_min if a_max > a_min else 1.0
+    if reverse:
+        w = {li: 0.3 + 2.7 * (1.0 - (activity[li] - a_min) / a_range) for li in scores}
+    else:
+        w = {li: 0.3 + 2.7 * (activity[li] - a_min) / a_range for li in scores}
+
+    rev_tag = " [REVERSED]" if reverse else ""
+    print(f"\n  [{method}{rev_tag}] Layer activity weights:")
+    for li in sorted(w):
+        print(f"    L{li:2d}: activity={activity[li]:.5f}  weight={w[li]:.3f}")
+
+    # Step 4: effective_score = rank_score × weight
+    eff = {li: rank_scores[li] * w[li] for li in scores}
+
+    # Step 5: global 하위 global_drop_pct% 제거
+    all_items = [(eff[li][i], li, int(i))
+                 for li in eff for i in range(len(eff[li]))]
+    all_items.sort(key=lambda x: x[0])
+    n_total = len(all_items)
+    n_drop  = int(n_total * global_drop_pct / 100.0)
+    drop_set = {(li, i) for _, li, i in all_items[:n_drop]}
+
+    # Step 6: keep indices 구성 + min_keep 강제
+    layer_keep = {}
+    for li, s in scores.items():
+        keep_idx = [i for i in range(len(s)) if (li, i) not in drop_set]
+        min_count = max(1, int(len(s) * min_keep_ratio))
+        if len(keep_idx) < min_count:
+            forced = np.argsort(s)[::-1][:min_count].tolist()
+            keep_idx = sorted(set(keep_idx) | set(forced))
+        layer_keep[li] = sorted(keep_idx)
+    return layer_keep
 
 
 # ── 중요도 측정 ───────────────────────────────────────────────────────────────
@@ -339,25 +438,41 @@ def main():
     # ── keep indices 선택 ─────────────────────────────────────────────────────
     num_layers = len(model.model.layers)
     global_drop_pct = (1.0 - args.keep_ratio) * 100.0
-    if args.adaptive:
-        print(f"\n[Step 3] Selecting keep indices  [ADAPTIVE]  "
+
+    # adaptive_method 지정 시 자동으로 adaptive 모드
+    method = args.adaptive_method
+    if method and method != "heuristic":
+        print(f"\n[Step 3] Selecting keep indices  [RANK-WEIGHTED: {method}]  "
+              f"(global_drop={global_drop_pct:.1f}%)")
+        layer_keep = get_global_rankweighted_keep(
+            scores, global_drop_pct, method,
+            min_keep_ratio=args.min_keep_ratio,
+            reverse=args.reverse_weights)
+    elif args.adaptive or method == "heuristic":
+        print(f"\n[Step 3] Selecting keep indices  [ADAPTIVE heuristic]  "
               f"(global_drop={global_drop_pct:.1f}%)")
         layer_keep_ratios = get_adaptive_keep_ratios(
             num_layers, global_drop_pct, min_keep=args.min_keep_ratio)
+        layer_keep = {}
+        for li, s in scores.items():
+            kr     = layer_keep_ratios[li]
+            n_keep = max(max(1, int(len(s) * args.min_keep_ratio)),
+                         int(len(s) * kr))
+            keep_idx = np.argsort(s)[::-1][:n_keep].tolist()  # MAV 높은 것 보존
+            layer_keep[li] = sorted(keep_idx)
     else:
         print(f"\n[Step 3] Selecting keep indices  [UNIFORM]  "
               f"(keep_ratio={args.keep_ratio})")
-        layer_keep_ratios = {li: args.keep_ratio for li in range(num_layers)}
+        layer_keep = {}
+        for li, s in scores.items():
+            n_keep = max(max(1, int(len(s) * args.min_keep_ratio)),
+                         int(len(s) * args.keep_ratio))
+            keep_idx = np.argsort(s)[::-1][:n_keep].tolist()  # MAV 높은 것 보존
+            layer_keep[li] = sorted(keep_idx)
 
-    layer_keep = {}
     actual_drop_pcts = []
     for li, s in scores.items():
-        kr    = layer_keep_ratios[li]
-        n_keep = max(max(1, int(len(s) * args.min_keep_ratio)),
-                     int(len(s) * kr))
-        keep_idx = np.argsort(s)[::-1][:n_keep].tolist()
-        keep_idx.sort()
-        layer_keep[li] = keep_idx
+        n_keep = len(layer_keep[li])
         actual_drop = (1 - n_keep / len(s)) * 100
         actual_drop_pcts.append(actual_drop)
         print(f"  L{li:2d}: {len(s)} → {n_keep} dims kept "

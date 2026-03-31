@@ -1,5 +1,0 @@
-
-=== Results (validation) ===
-Model   : /nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/output/layerdrop_trimllm/3b/medmcqa/output_trimllm_medmcqa_3b_zerofreeze_drop1_rec20_0325/checkpoint-28000
-Correct : 2444 / 4183
-Accuracy: 58.43%

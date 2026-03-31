@@ -1,0 +1,392 @@
+"""
+show_prune_results.py — Activation Pruning 결과 테이블 출력
+
+사용법:
+    python viz/show_prune_results.py                          # 전체 출력
+    python viz/show_prune_results.py --dataset piqa           # piqa만
+    python viz/show_prune_results.py --model 1b               # 1b만
+    python viz/show_prune_results.py --dataset piqa --model 8b
+    python viz/show_prune_results.py --date 0331              # 특정 date_tag만
+    python viz/show_prune_results.py --no-recover             # prune-only 행 숨김
+    python viz/show_prune_results.py --no-prune               # +recov 행 숨김
+    python viz/show_prune_results.py --no-adaptive            # adaptive 행 전체 숨김
+    python viz/show_prune_results.py --method median top10    # 특정 method만
+"""
+
+import argparse
+import glob
+import json
+import os
+import re
+
+RESULTS_DIR = os.environ.get(
+    "RESULTS_DIR",
+    "/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune-results/output/elastic"
+)
+LOGS_FULL_DIR = os.environ.get(
+    "LOGS_FULL_DIR",
+    "/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune-results/logs/full"
+)
+
+ALL_DROPS    = [5, 10, 15, 20, 30, 50, 90]
+ALL_MODELS   = ["1b", "3b", "8b"]
+ALL_DATASETS = ["piqa", "medmcqa", "lex_glue"]
+
+# 표시 순서 (발견된 것만 출력)
+METHOD_ORDER = ["heuristic", "median", "top10", "alive", "median_rev", "top10_rev", "alive_rev"]
+
+
+# ── 로더 ─────────────────────────────────────────────────────────────────────
+
+def load_full():
+    results = {}
+    pattern = f"{LOGS_FULL_DIR}/*/*/*/eval_step*.log"
+    for f in glob.glob(pattern):
+        parts = f.replace(LOGS_FULL_DIR + "/", "").split("/")
+        if len(parts) < 4:
+            continue
+        model, dataset = parts[0], parts[1]
+        try:
+            acc = None
+            for line in open(f):
+                if "Accuracy" in line:
+                    val = re.search(r'[\d.]+%', line)
+                    if val:
+                        acc = float(val.group().replace("%", ""))
+            if acc is not None:
+                key = (dataset, model)
+                if key not in results or acc > results[key]:
+                    results[key] = acc
+        except Exception:
+            pass
+    return results
+
+
+def load_prune(date_filter=None):
+    results = {}
+    pattern = f"{RESULTS_DIR}/uniform/*/*/*/eval_result.json"
+    for f in glob.glob(pattern):
+        parts = f.replace(RESULTS_DIR + "/uniform/", "").split("/")
+        if len(parts) < 4:
+            continue
+        dataset, model, drop_dir = parts[0], parts[1], parts[2]
+        m = re.search(r'drop(\d+)pct_(\d+)', drop_dir)
+        if not m:
+            continue
+        drop, date = int(m.group(1)), m.group(2)
+        if date_filter and date != date_filter:
+            continue
+        try:
+            d = json.load(open(f))
+            acc = d.get("accuracy")
+            if acc is not None:
+                key = (dataset, model, drop)
+                if key not in results or date > results[key][1]:
+                    results[key] = (float(acc), date)
+        except Exception:
+            pass
+    return {k: v[0] for k, v in results.items()}
+
+
+def load_recover(date_filter=None):
+    results = {}
+    pattern = f"{RESULTS_DIR}/uniform/*/*/*/recover_ep*/eval_final.log"
+    for f in glob.glob(pattern):
+        parts = f.replace(RESULTS_DIR + "/uniform/", "").split("/")
+        if len(parts) < 4:
+            continue
+        dataset, model, drop_dir = parts[0], parts[1], parts[2]
+        m = re.search(r'drop(\d+)pct.*_(\d{4})$', drop_dir)
+        if not m:
+            continue
+        drop, date = int(m.group(1)), m.group(2)
+        if date_filter and date != date_filter:
+            continue
+        try:
+            acc = None
+            for line in open(f):
+                if "Accuracy" in line:
+                    val = line.strip().split()[-1].replace("%", "")
+                    acc = float(val)
+            if acc is not None:
+                key = (dataset, model, drop)
+                if key not in results or date > results[key][1]:
+                    results[key] = (acc, date)
+        except Exception:
+            pass
+    return {k: v[0] for k, v in results.items()}
+
+
+def _dir_to_method(dirname):
+    """
+    'adaptive_prune'          → 'heuristic'  (구버전, 날짜 없는 구조)
+    'adaptive_heuristic_prune'→ 'heuristic'
+    'adaptive_median_prune'   → 'median'
+    'adaptive_top10_rev_prune'→ 'top10_rev'
+    """
+    name = os.path.basename(dirname)
+    # adaptive_prune (메서드명 없음) → heuristic
+    if name == "adaptive_prune":
+        return "heuristic"
+    m = re.match(r'^adaptive_(.+)_prune$', name)
+    return m.group(1) if m else None
+
+
+def load_all_adaptive_prune(date_filter=None):
+    """method/ 하위 모든 메서드를 탐색.
+    반환: {(method, dataset, drop): accuracy}"""
+    results = {}
+    method_base = f"{RESULTS_DIR}/method"
+    for method_dir in glob.glob(f"{method_base}/*/"):
+        method = os.path.basename(os.path.normpath(method_dir))
+        for f in glob.glob(f"{method_dir}/*/*/eval_result.json"):
+            parts = f.replace(method_dir, "").split("/")
+            if len(parts) < 3:
+                continue
+            dataset, drop_dir = parts[0], parts[1]
+            m = re.search(r'drop(\d+)pct_(\d+)', drop_dir)
+            if not m:
+                continue
+            drop, date = int(m.group(1)), m.group(2)
+            if date_filter and date != date_filter:
+                continue
+            try:
+                d = json.load(open(f))
+                acc = d.get("accuracy")
+                if acc is not None:
+                    key = (method, dataset, drop)
+                    if key not in results or date > results[key][1]:
+                        results[key] = (float(acc), date)
+            except Exception:
+                pass
+    return {k: v[0] for k, v in results.items()}
+
+
+def load_all_adaptive_recover(date_filter=None):
+    """method/{method}/{dataset}/{drop}/recover_ep{N}/eval_final.log 탐색.
+    반환: {(method, dataset, drop): accuracy}"""
+    results = {}
+    method_base = f"{RESULTS_DIR}/method"
+    for method_dir in glob.glob(f"{method_base}/*/"):
+        method = os.path.basename(os.path.normpath(method_dir))
+        for f in glob.glob(f"{method_dir}/*/*/recover_ep*/eval_final.log"):
+            # f = .../method/{method}/{dataset}/{drop}/recover_ep{N}/eval_final.log
+            rel = f.replace(method_dir, "")
+            parts = rel.split("/")
+            if len(parts) < 4:
+                continue
+            dataset, drop_dir = parts[0], parts[1]
+            m = re.search(r'drop(\d+)pct_(\d+)', drop_dir)
+            if not m:
+                continue
+            drop, date = int(m.group(1)), m.group(2)
+            if date_filter and date != date_filter:
+                continue
+            try:
+                acc = None
+                for line in open(f):
+                    if "Accuracy" in line:
+                        val = line.strip().split()[-1].replace("%", "")
+                        acc = float(val)
+                if acc is not None:
+                    key = (method, dataset, drop)
+                    if key not in results or date > results[key][1]:
+                        results[key] = (acc, date)
+            except Exception:
+                pass
+    return {k: v[0] for k, v in results.items()}
+
+
+# ── 포맷 헬퍼 ────────────────────────────────────────────────────────────────
+
+def fmt_delta(val):
+    if val is None:
+        return "    -"
+    sign = "+" if val >= 0 else ""
+    return f"{sign}{val:4.1f}"
+
+
+# ── 테이블 출력 ───────────────────────────────────────────────────────────────
+
+def print_table(prune, recover, full, adp_prune, adp_recover,
+                datasets, models, drops, methods_filter,
+                show_prune, show_recover, show_full, show_adaptive):
+
+    COL   = 17
+    LABEL = 13
+    MODEL = 13
+
+    n_cols  = len(drops)
+    total_w = MODEL + 3 + LABEL + 3 + n_cols * (COL + 3)
+    header  = (f"{'Model':<{MODEL}} | {'':>{LABEL}} | "
+               + " | ".join(f"{'drop'+str(d)+'%':^{COL}}" for d in drops))
+
+    # 발견된 method 목록 (METHOD_ORDER 순서)
+    found_methods = sorted(
+        {m for (m, _, _) in list(adp_prune.keys()) + list(adp_recover.keys())},
+        key=lambda x: METHOD_ORDER.index(x) if x in METHOD_ORDER else 99
+    )
+    if methods_filter:
+        found_methods = [m for m in found_methods if m in methods_filter]
+
+    for dataset in datasets:
+        print()
+        print(f"{'='*total_w}")
+        print(f"  {dataset.upper()}")
+        print(f"{'='*total_w}")
+        print(header)
+        print("-" * total_w)
+
+        # ── uniform (act_prune / act_prune_recover) ──────────────────────────
+        for model in models:
+            full_acc   = full.get((dataset, model))
+            full_label = f"{model} [={full_acc:.1f}]" if full_acc is not None else f"{model} [=  - ]"
+
+            if show_prune:
+                cells = []
+                for d in drops:
+                    p = prune.get((dataset, model, d))
+                    if p is None:
+                        cells.append(f"{'':^{COL}}")
+                    elif full_acc is not None:
+                        s = f"{p:.1f} ({fmt_delta(p - full_acc)})"
+                        cells.append(f"{s:^{COL}}")
+                    else:
+                        cells.append(f"{p:^{COL}.1f}")
+                print(f"{full_label:<{MODEL}} | {'prune':>{LABEL}} | " + " | ".join(cells))
+
+            if show_recover:
+                cells = []
+                for d in drops:
+                    r = recover.get((dataset, model, d))
+                    p = prune.get((dataset, model, d))
+                    if r is None:
+                        cells.append(f"{'':^{COL}}")
+                    else:
+                        dp = (r - p)        if p        is not None else None
+                        df = (r - full_acc) if full_acc is not None else None
+                        if dp is not None and df is not None:
+                            s = f"{r:.1f} ({fmt_delta(dp)}/{fmt_delta(df)})"
+                        elif dp is not None:
+                            s = f"{r:.1f} ({fmt_delta(dp)})"
+                        else:
+                            s = f"{r:.1f}"
+                        cells.append(f"{s:^{COL}}")
+                label = "" if show_prune else full_label
+                print(f"{label:<{MODEL}} | {'+recov':>{LABEL}} | " + " | ".join(cells))
+
+            print()
+
+        # ── adaptive methods ─────────────────────────────────────────────────
+        if show_adaptive and found_methods:
+            print("-" * total_w)
+            full_1b = full.get((dataset, "1b"))
+
+            for method in found_methods:
+                tag = f"{method[:11]} [1b]"  # 13자 이내로 truncate
+
+                if show_prune:
+                    cells = []
+                    for d in drops:
+                        p = adp_prune.get((method, dataset, d))
+                        if p is None:
+                            cells.append(f"{'':^{COL}}")
+                        elif full_1b is not None:
+                            s = f"{p:.1f} ({fmt_delta(p - full_1b)})"
+                            cells.append(f"{s:^{COL}}")
+                        else:
+                            cells.append(f"{p:^{COL}.1f}")
+                    print(f"{tag:<{MODEL}} | {'prune':>{LABEL}} | " + " | ".join(cells))
+
+                if show_recover:
+                    cells = []
+                    for d in drops:
+                        r = adp_recover.get((method, dataset, d))
+                        p = adp_prune.get((method, dataset, d))
+                        if r is None:
+                            cells.append(f"{'':^{COL}}")
+                        else:
+                            dp = (r - p)       if p       is not None else None
+                            df = (r - full_1b) if full_1b is not None else None
+                            if dp is not None and df is not None:
+                                s = f"{r:.1f} ({fmt_delta(dp)}/{fmt_delta(df)})"
+                            elif dp is not None:
+                                s = f"{r:.1f} ({fmt_delta(dp)})"
+                            else:
+                                s = f"{r:.1f}"
+                            cells.append(f"{s:^{COL}}")
+                    label = "" if show_prune else tag
+                    print(f"{label:<{MODEL}} | {'+recov':>{LABEL}} | " + " | ".join(cells))
+
+                if show_prune and show_recover:
+                    print()
+
+            if not (show_prune and show_recover):
+                print()
+
+    print()
+    print("* 단위: accuracy (%)")
+    print("* Model [=XX.X] : full FT 최고 성능 (baseline)")
+    print("* prune  'acc (Δfull)'         : pruning 직후 accuracy, (full 대비 증감)")
+    print("* +recov 'acc (Δprune/Δfull)'  : recovery 후 accuracy, (prune 대비 증감 / full 대비 증감)")
+    print("* adaptive methods: heuristic / median / top10 / alive / *_rev")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--dataset",    nargs="+", default=None)
+    p.add_argument("--model",      nargs="+", default=None)
+    p.add_argument("--drop",       nargs="+", type=int, default=None)
+    p.add_argument("--date",       default=None, help="date_tag 필터 (예: 0331)")
+    p.add_argument("--method",     nargs="+", default=None,
+                   help="adaptive method 필터 (예: median top10 alive_rev)")
+    p.add_argument("--no-recover",  action="store_true")
+    p.add_argument("--no-prune",    action="store_true")
+    p.add_argument("--no-full",     action="store_true")
+    p.add_argument("--no-adaptive", action="store_true")
+    p.add_argument("--results-dir", default=None)
+    args = p.parse_args()
+
+    global RESULTS_DIR
+    if args.results_dir:
+        RESULTS_DIR = args.results_dir
+
+    datasets = args.dataset or ALL_DATASETS
+    models   = args.model   or ALL_MODELS
+    drops    = args.drop    or ALL_DROPS
+
+    show_prune    = not args.no_prune
+    show_recover  = not args.no_recover
+    show_full     = not args.no_full
+    show_adaptive = not args.no_adaptive
+
+    print(f"[Loading results from {RESULTS_DIR}]")
+    if args.date:
+        print(f"[Filter: date_tag={args.date}]")
+    if args.method:
+        print(f"[Filter: method={args.method}]")
+
+    prune       = load_prune(args.date)
+    recover     = load_recover(args.date)
+    full        = load_full()
+    adp_prune   = load_all_adaptive_prune(args.date)
+    adp_recover = load_all_adaptive_recover(args.date)
+
+    n_prune     = sum(1 for (ds, mo, _) in prune   if ds in datasets and mo in models)
+    n_recover   = sum(1 for (ds, mo, _) in recover if ds in datasets and mo in models)
+    n_full      = sum(1 for (ds, mo)    in full    if ds in datasets and mo in models)
+    found_methods = sorted(
+        {m for (m, ds, _) in list(adp_prune.keys()) + list(adp_recover.keys()) if ds in datasets},
+        key=lambda x: METHOD_ORDER.index(x) if x in METHOD_ORDER else 99
+    )
+    print(f"[Found: {n_prune} prune, {n_recover} recovery, {n_full} full FT results]")
+    print(f"[Found adaptive methods: {found_methods}]")
+    print(f"[Found: {len(adp_prune)} adaptive prune, {len(adp_recover)} adaptive recovery entries]\n")
+
+    print_table(prune, recover, full, adp_prune, adp_recover,
+                datasets, models, drops, args.method,
+                show_prune, show_recover, show_full, show_adaptive)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,0 @@
-
-=== Results [sciq] ===
-Model        : /lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/output/lora/3b//output_sciq_lora_3b/checkpoint-549
-Quantization : none (bfloat16)
-Correct      : 994 / 1000
-Accuracy     : 99.40%

@@ -1,5 +1,5 @@
 """
-train_mc.py — PIQA / SciQ / LexGLUE(case_hold) LoRA 학습
+train_mc.py — PIQA / MedMCQA / LexGLUE(case_hold) LoRA 학습
 train.py 구조 그대로, dataset만 교체
 
 Usage: run_train_mc.sh 로 실행 (직접 실행 시 아래 참고)
@@ -8,9 +8,7 @@ Usage: run_train_mc.sh 로 실행 (직접 실행 시 아래 참고)
     --output_dir ./output_piqa_lora_1b ...
 """
 
-import hashlib
 import os
-import random
 import torch
 from dataclasses import dataclass, field
 from datasets import load_dataset
@@ -28,7 +26,7 @@ from peft import LoraConfig, get_peft_model, TaskType
 @dataclass
 class ModelArguments:
     model_name_or_path: str = field(default="meta-llama/Llama-3.2-1B")
-    dataset: str = field(default="piqa", metadata={"help": "piqa | sciq | lex_glue"})
+    dataset: str = field(default="piqa", metadata={"help": "piqa | medmcqa | lex_glue | pubmedqa"})
     lora_r: int = field(default=8)
     lora_alpha: int = field(default=16)
     lora_dropout: float = field(default=0.05)
@@ -47,29 +45,6 @@ def format_piqa(doc):
         f"Choices:\nA. {doc['sol1']}\nB. {doc['sol2']}\nAnswer:"
     )
     answer = " A" if doc["label"] == 0 else " B"
-    return prompt, answer
-
-
-def _sciq_shuffle(doc):
-    seed = int(hashlib.md5(doc['question'].encode()).hexdigest(), 16) % (2**32)
-    rng = random.Random(seed)
-    choices = [doc['distractor1'], doc['distractor2'], doc['distractor3'], doc['correct_answer']]
-    indices = list(range(4))
-    rng.shuffle(indices)
-    shuffled = [choices[i] for i in indices]
-    correct_pos = indices.index(3)  # correct_answer was at index 3
-    return shuffled, correct_pos
-
-
-def format_sciq(doc):
-    shuffled, correct_pos = _sciq_shuffle(doc)
-    prefix = f"{doc['support']}\n" if doc["support"].strip() else ""
-    prompt = (
-        f"{prefix}Question: {doc['question']}\n"
-        f"Choices:\nA. {shuffled[0]}\nB. {shuffled[1]}\n"
-        f"C. {shuffled[2]}\nD. {shuffled[3]}\nAnswer:"
-    )
-    answer = f" {OPTION_MAP_4[correct_pos]}"
     return prompt, answer
 
 
@@ -95,18 +70,30 @@ def format_medmcqa(doc):
     return prompt, f" {OPTION_MAP_4[doc['cop']]}"
 
 
+PUBMEDQA_LABEL = {"yes": "A", "no": "B", "maybe": "C"}
+
+def format_pubmedqa(doc):
+    ctx = " ".join(doc["context"]["contexts"])
+    prompt = (
+        f"Context: {ctx}\n"
+        f"Question: {doc['question']}\n"
+        f"Choices:\nA. yes\nB. no\nC. maybe\nAnswer:"
+    )
+    return prompt, f" {PUBMEDQA_LABEL[doc['final_decision']]}"
+
+
 FORMAT_FN = {
     "piqa":     format_piqa,
-    "sciq":     format_sciq,
     "lex_glue": format_lex_glue,
     "medmcqa":  format_medmcqa,
+    "pubmedqa": format_pubmedqa,
 }
 
 DATASET_FIELDS = {
     "piqa":     ["goal", "sol1", "sol2", "label"],
-    "sciq":     ["question", "distractor1", "distractor2", "distractor3", "correct_answer", "support"],
     "lex_glue": ["context", "endings", "label"],
     "medmcqa":  ["question", "opa", "opb", "opc", "opd", "cop"],
+    "pubmedqa": ["question", "context", "final_decision"],
 }
 
 
@@ -114,15 +101,17 @@ def load_mc_dataset(name):
     if name == "piqa":
         ds = load_dataset("piqa", trust_remote_code=True)
         return ds["train"], ds["validation"]
-    elif name == "sciq":
-        ds = load_dataset("sciq", trust_remote_code=True)
-        return ds["train"], ds["validation"]
     elif name == "lex_glue":
         ds = load_dataset("lex_glue", "case_hold", trust_remote_code=True)
         return ds["train"], ds["validation"]
     elif name == "medmcqa":
         ds = load_dataset("medmcqa")
         return ds["train"], ds["validation"]
+    elif name == "pubmedqa":
+        # train: pqa_artificial (211k), eval: pqa_labeled (1k)
+        train_ds = load_dataset("qiaojin/PubMedQA", "pqa_artificial", split="train")
+        eval_ds  = load_dataset("qiaojin/PubMedQA", "pqa_labeled",   split="train")
+        return train_ds, eval_ds
     else:
         raise ValueError(f"Unknown dataset: {name}")
 

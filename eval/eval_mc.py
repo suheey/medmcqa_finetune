@@ -1,23 +1,76 @@
 """
-eval_mc.py — PIQA / SciQ / LexGLUE(case_hold) 평가 (base 모델 / full FT 체크포인트)
+eval_mc.py — PIQA / MedMCQA / LexGLUE(case_hold) 평가 (base 모델 / full FT 체크포인트)
 기존 eval_base.py 방식 그대로: "Answer:" 다음 토큰 logit argmax
 
 Usage:
   python eval_mc.py --dataset piqa    --model meta-llama/Llama-3.2-1B
-  python eval_mc.py --dataset sciq    --model meta-llama/Llama-3.2-1B
+  python eval_mc.py --dataset medmcqa --model meta-llama/Llama-3.2-1B
   python eval_mc.py --dataset lex_glue --model meta-llama/Llama-3.2-1B
   python eval_mc.py --dataset piqa    --model output_full_1b/checkpoint-1000 --tokenizer meta-llama/Llama-3.2-1B
 """
 
 import argparse
-import hashlib
+import glob
 import json
 import os
-import random
 
 import torch
+import torch.nn as nn
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_adaptive_model(model_path, load_kwargs):
+    """
+    config.mlp_intermediate_sizes 가 있는 adaptive pruned 모델을 올바르게 로드.
+    train_full_mc.py 의 _load_model_adaptive 와 동일한 방식.
+    해당 키가 없으면 None 반환 (일반 from_pretrained 사용).
+    """
+    from transformers import AutoConfig, AutoModelForCausalLM
+
+    if not os.path.isdir(model_path):
+        return None
+    config = AutoConfig.from_pretrained(model_path, local_files_only=True)
+    per_layer_sizes = getattr(config, "mlp_intermediate_sizes", None)
+    if per_layer_sizes is None:
+        return None
+
+    torch_dtype = load_kwargs.get("torch_dtype", torch.bfloat16)
+    # device_map 제외하고 로드 (레이어 수동 교체 후 .cuda() 이동)
+    init_kwargs = {k: v for k, v in load_kwargs.items() if k != "device_map"}
+    print(f"[load] Detected adaptive pruning: per-layer MLP sizes = {per_layer_sizes}")
+    model = AutoModelForCausalLM.from_pretrained(
+        model_path, ignore_mismatched_sizes=True, **init_kwargs
+    )
+
+    for li, layer in enumerate(model.model.layers):
+        n_keep = per_layer_sizes[li]
+        if n_keep == config.intermediate_size:
+            continue
+        mlp = layer.mlp
+        hidden   = mlp.gate_proj.in_features
+        out      = mlp.down_proj.out_features
+        has_bias = mlp.gate_proj.bias is not None
+        mlp.gate_proj = nn.Linear(hidden, n_keep, bias=has_bias, dtype=torch_dtype)
+        mlp.up_proj   = nn.Linear(hidden, n_keep, bias=has_bias, dtype=torch_dtype)
+        mlp.down_proj  = nn.Linear(n_keep, out,   bias=has_bias, dtype=torch_dtype)
+
+    try:
+        from safetensors.torch import load_file as st_load
+        st_files = sorted(glob.glob(os.path.join(model_path, "*.safetensors")))
+        state_dict = {}
+        for sf in st_files:
+            state_dict.update(st_load(sf, device="cpu"))
+    except Exception:
+        bin_files = sorted(glob.glob(os.path.join(model_path, "*.bin")))
+        state_dict = {}
+        for bf in bin_files:
+            state_dict.update(torch.load(bf, map_location="cpu"))
+
+    missing, unexpected = model.load_state_dict(state_dict, strict=False)
+    print(f"[load] Adaptive model loaded. missing={len(missing)}, unexpected={len(unexpected)}")
+    model.cuda()
+    return model
 
 
 def get_size_tag(model_path):
@@ -63,36 +116,6 @@ def format_piqa(doc):
         f"Answer:"
     )
 
-def _sciq_shuffle(doc):
-    seed = int(hashlib.md5(doc['question'].encode()).hexdigest(), 16) % (2**32)
-    rng = random.Random(seed)
-    choices = [doc['distractor1'], doc['distractor2'], doc['distractor3'], doc['correct_answer']]
-    indices = list(range(4))
-    rng.shuffle(indices)
-    shuffled = [choices[i] for i in indices]
-    correct_pos = indices.index(3)
-    return shuffled, correct_pos
-
-
-def format_sciq(doc):
-    shuffled, _ = _sciq_shuffle(doc)
-    prefix = f"{doc['support']}\n" if doc["support"].strip() else ""
-    return (
-        f"{prefix}"
-        f"Question: {doc['question']}\n"
-        f"Choices:\n"
-        f"A. {shuffled[0]}\n"
-        f"B. {shuffled[1]}\n"
-        f"C. {shuffled[2]}\n"
-        f"D. {shuffled[3]}\n"
-        f"Answer:"
-    )
-
-
-def get_gold_sciq(doc):
-    _, correct_pos = _sciq_shuffle(doc)
-    return OPTION_MAP_4[correct_pos]
-
 def format_medmcqa(doc):
     return (
         f"Question: {doc['question']}\n"
@@ -117,6 +140,17 @@ def format_lex_glue(doc):
         f"Answer:"
     )
 
+def format_pubmedqa(doc):
+    ctx = " ".join(doc["context"]["contexts"])
+    return (
+        f"Context: {ctx}\n"
+        f"Question: {doc['question']}\n"
+        f"Choices:\n"
+        f"A. yes\n"
+        f"B. no\n"
+        f"C. maybe\n"
+        f"Answer:"
+    )
 
 DATASET_CONFIGS = {
     "piqa": {
@@ -125,13 +159,6 @@ DATASET_CONFIGS = {
         "option_map":    OPTION_MAP_2,
         "get_gold":      lambda doc: OPTION_MAP_2[doc["label"]],
         "options":       ["A", "B"],
-    },
-    "sciq": {
-        "load":          lambda: load_dataset("sciq", split="test", trust_remote_code=True),
-        "format_prompt": format_sciq,
-        "option_map":    OPTION_MAP_4,
-        "get_gold":      get_gold_sciq,
-        "options":       ["A", "B", "C", "D"],
     },
     "medmcqa": {
         "load":          lambda: load_dataset("medmcqa", split="validation", trust_remote_code=True),
@@ -146,6 +173,13 @@ DATASET_CONFIGS = {
         "option_map":    OPTION_MAP_5,
         "get_gold":      lambda doc: OPTION_MAP_5[doc["label"]],
         "options":       ["A", "B", "C", "D", "E"],
+    },
+    "pubmedqa": {
+        "load":          lambda: load_dataset("qiaojin/PubMedQA", "pqa_labeled", split="train", trust_remote_code=True),
+        "format_prompt": format_pubmedqa,
+        "option_map":    {"yes": "A", "no": "B", "maybe": "C"},
+        "get_gold":      lambda doc: {"yes": "A", "no": "B", "maybe": "C"}[doc["final_decision"]],
+        "options":       ["A", "B", "C"],
     },
 }
 
@@ -196,7 +230,10 @@ def main():
 
     # LoRA 체크포인트 감지: adapter_config.json이 있으면 PeftModel로 직접 로드
     adapter_cfg_path = os.path.join(args.model, "adapter_config.json")
-    if os.path.exists(adapter_cfg_path):
+    adaptive_model = _load_adaptive_model(args.model, load_kwargs)
+    if adaptive_model is not None:
+        model = adaptive_model
+    elif os.path.exists(adapter_cfg_path):
         with open(adapter_cfg_path) as f:
             adapter_cfg = json.load(f)
         base_model_path = adapter_cfg.get("base_model_name_or_path", tok_path)

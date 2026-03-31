@@ -1,6 +1,0 @@
-
-=== Results [sciq] ===
-Model        : /lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/output/layerdrop/1b//output_layerdrop_sciq_1b_zerofreeze_rec15_0316/checkpoint-100
-Quantization : none (bfloat16)
-Correct      : 994 / 1000
-Accuracy     : 99.40%

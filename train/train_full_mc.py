@@ -1,5 +1,5 @@
 """
-train_full_mc.py — PIQA / SciQ / LexGLUE(case_hold) Full Fine-Tuning
+train_full_mc.py — PIQA / MedMCQA / LexGLUE(case_hold) Full Fine-Tuning
 train_full.py 구조 그대로, dataset만 교체 (EarlyStepCheckpoint 동일 적용)
 """
 
@@ -91,7 +91,7 @@ from train_mc import (
 @dataclass
 class ModelArguments:
     model_name_or_path: str = field(default="meta-llama/Llama-3.2-1B")
-    dataset: str = field(default="piqa", metadata={"help": "piqa | sciq | lex_glue"})
+    dataset: str = field(default="piqa", metadata={"help": "piqa | medmcqa | lex_glue"})
 
 
 @dataclass
@@ -112,7 +112,7 @@ class EarlyStepCheckpointCallback(TrainerCallback):
     def on_save(self, args, state, control, **kwargs):
         step = state.global_step
         if step in self.save_steps and step not in self._protected:
-            if args.local_rank in (-1, 0):
+            if state.is_local_process_zero:
                 src = os.path.join(args.output_dir, f"checkpoint-{step}")
                 dst = os.path.join(args.output_dir, f"checkpoint-early-{step}")
                 if os.path.exists(src):

@@ -1,8 +1,11 @@
+# 모델/캐시
 .cache/
 **/.cache/
 models/
 __pycache__/
 **/__pycache__/
+
+# 모델 weight 파일
 *.pyc
 *.bin
 *.pt
@@ -10,7 +13,13 @@ __pycache__/
 *.ckpt
 *.safetensors
 *.arrow
+
+# 결과/로그 (용량 큼)
+logs/
+output/
+
+# NFS 임시 파일
 .nfs*
-logs
-output
+
+# 시크릿
 config/hf_token.txt

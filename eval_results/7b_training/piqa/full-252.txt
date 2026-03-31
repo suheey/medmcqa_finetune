@@ -1,6 +1,0 @@
-
-=== Results [piqa] ===
-Model        : /lab-di/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune/output/lora/7b//output_lora_piqa_7b_7b/checkpoint-252
-Quantization : none (bfloat16)
-Correct      : 1173 / 1838
-Accuracy     : 63.82%
