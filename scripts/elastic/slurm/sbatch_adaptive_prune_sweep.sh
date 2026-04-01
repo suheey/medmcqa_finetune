@@ -156,6 +156,7 @@ for DATASET in "${DATASET_LIST[@]}"; do
                 echo ""
                 echo "  ── [${DATASET}] [${METHOD}] drop ${DROP_PCT}% ──"
 
+                PROJECT_DIR="${PROJECT_ROOT}" \
                 ADAPTIVE_METHOD="${METHOD}" \
                 RESULTS_DIR="${RESULTS_DIR}" \
                 BATCH_SIZE="${BATCH_SIZE}" \

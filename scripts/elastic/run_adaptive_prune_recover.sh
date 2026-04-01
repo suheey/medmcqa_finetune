@@ -35,6 +35,9 @@ DATE_TAG="${4:-$(date +%m%d)}"
 BASE_MODEL="${5:-${PROJECT_DIR}/models/Llama-3.2-1B}"
 # ADAPTIVE_METHOD: heuristic(기본) | median | top10 | alive
 ADAPTIVE_METHOD="${ADAPTIVE_METHOD:-heuristic}"
+# TARGET_ACTUAL_COMPRESSION: 실제 뉴런 drop % 목표 (예: 60,70,80,90)
+# 지정 시 --target_actual_compression 으로 activation_prune.py 에 전달
+TARGET_ACTUAL_COMPRESSION="${TARGET_ACTUAL_COMPRESSION:-}"
 
 KEEP_RATIO=$(python3 -c "print(f'{(100-int(${DROP_PCT}))/100:.2f}')")
 N_SAMPLES="${N_SAMPLES:-500}"
@@ -84,10 +87,21 @@ if [[ "${STRIPPED}" == *_rev ]]; then
 fi
 BASE_METHOD="${STRIPPED}"
 
+POSITION_METHODS="sigmoid_mono gaussian_end gaussian_3q gaussian_mid step_late pos_grad"
 if [ "${BASE_METHOD}" = "heuristic" ]; then
     ADAPTIVE_FLAG="--adaptive ${REVERSE_FLAG}"
+elif echo "${POSITION_METHODS}" | grep -qw "${BASE_METHOD}"; then
+    ADAPTIVE_FLAG="--position_method ${BASE_METHOD} ${REVERSE_FLAG}"
 else
     ADAPTIVE_FLAG="--adaptive_method ${BASE_METHOD} ${REVERSE_FLAG}"
+fi
+
+# --target_actual_compression 플래그 구성
+TARGET_FLAG=""
+MIN_KEEP_FLAG=""
+if [ -n "${TARGET_ACTUAL_COMPRESSION}" ]; then
+    TARGET_FLAG="--target_actual_compression ${TARGET_ACTUAL_COMPRESSION}"
+    MIN_KEEP_FLAG="--min_keep_ratio 0.01"
 fi
 
 "${PYTHON}" "${PROJECT_DIR}/elastic/activation_prune.py" \
@@ -98,6 +112,8 @@ fi
     --output_dir   "${PRUNE_DIR}" \
     --eval_samples 300 \
     ${ADAPTIVE_FLAG} \
+    ${TARGET_FLAG} \
+    ${MIN_KEEP_FLAG} \
     2>&1 | tee "${LOG_DIR}/prune_drop${DROP_PCT}pct_${DATE_TAG}.log"
 
 PRUNED_MODEL="${PRUNE_DIR}/pruned_model"
