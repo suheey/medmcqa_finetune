@@ -38,6 +38,8 @@ ADAPTIVE_METHOD="${ADAPTIVE_METHOD:-heuristic}"
 # TARGET_ACTUAL_COMPRESSION: 실제 뉴런 drop % 목표 (예: 60,70,80,90)
 # 지정 시 --target_actual_compression 으로 activation_prune.py 에 전달
 TARGET_ACTUAL_COMPRESSION="${TARGET_ACTUAL_COMPRESSION:-}"
+# MODEL_SIZE: 경로 구분용 (1b/3b/8b). 기본 1b (레거시 호환)
+MODEL_SIZE="${MODEL_SIZE:-1b}"
 
 KEEP_RATIO=$(python3 -c "print(f'{(100-int(${DROP_PCT}))/100:.2f}')")
 N_SAMPLES="${N_SAMPLES:-500}"
@@ -50,9 +52,18 @@ if [ "${DATASET}" = "medmcqa" ]; then
     GRAD_ACCUM=$(( GRAD_ACCUM * 2 ))
 fi
 
-PRUNE_DIR="${RESULTS_DIR}/output/elastic/method/${ADAPTIVE_METHOD}/${DATASET}/drop${DROP_PCT}pct_${DATE_TAG}"
-RECOVER_DIR="${RESULTS_DIR}/output/elastic/method/${ADAPTIVE_METHOD}/${DATASET}/drop${DROP_PCT}pct_${DATE_TAG}/recover_ep${RECOVER_EPOCHS}"
-LOG_DIR="${RESULTS_DIR}/logs/elastic/method/${ADAPTIVE_METHOD}/${DATASET}"
+# 경로: model 크기를 포함해 1b/3b/8b 결과 구분
+# 레거시(1b): method/{method}/{dataset}/drop...  (기존 1b 결과 호환)
+# 신규(3b+): method/{method}/{model}/{dataset}/drop...
+if [ "${MODEL_SIZE}" = "1b" ]; then
+    PRUNE_DIR="${RESULTS_DIR}/output/elastic/method/${ADAPTIVE_METHOD}/${DATASET}/drop${DROP_PCT}pct_${DATE_TAG}"
+    RECOVER_DIR="${RESULTS_DIR}/output/elastic/method/${ADAPTIVE_METHOD}/${DATASET}/drop${DROP_PCT}pct_${DATE_TAG}/recover_ep${RECOVER_EPOCHS}"
+    LOG_DIR="${RESULTS_DIR}/logs/elastic/method/${ADAPTIVE_METHOD}/${DATASET}"
+else
+    PRUNE_DIR="${RESULTS_DIR}/output/elastic/method/${ADAPTIVE_METHOD}/${MODEL_SIZE}/${DATASET}/drop${DROP_PCT}pct_${DATE_TAG}"
+    RECOVER_DIR="${RESULTS_DIR}/output/elastic/method/${ADAPTIVE_METHOD}/${MODEL_SIZE}/${DATASET}/drop${DROP_PCT}pct_${DATE_TAG}/recover_ep${RECOVER_EPOCHS}"
+    LOG_DIR="${RESULTS_DIR}/logs/elastic/method/${ADAPTIVE_METHOD}/${MODEL_SIZE}/${DATASET}"
+fi
 mkdir -p "${PRUNE_DIR}" "${RECOVER_DIR}" "${LOG_DIR}"
 
 echo "=================================================="

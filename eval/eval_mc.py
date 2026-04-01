@@ -25,6 +25,10 @@ def _load_adaptive_model(model_path, load_kwargs):
     config.mlp_intermediate_sizes 가 있는 adaptive pruned 모델을 올바르게 로드.
     train_full_mc.py 의 _load_model_adaptive 와 동일한 방식.
     해당 키가 없으면 None 반환 (일반 from_pretrained 사용).
+
+    quantization 지원:
+      BnB quantization은 레이어 교체 후 적용해야 하므로,
+      full precision으로 올바른 아키텍처를 구성한 뒤 post-hoc으로 quantize.
     """
     from transformers import AutoConfig, AutoModelForCausalLM
 
@@ -36,8 +40,12 @@ def _load_adaptive_model(model_path, load_kwargs):
         return None
 
     torch_dtype = load_kwargs.get("torch_dtype", torch.bfloat16)
-    # device_map 제외하고 로드 (레이어 수동 교체 후 .cuda() 이동)
-    init_kwargs = {k: v for k, v in load_kwargs.items() if k != "device_map"}
+    quant_cfg   = load_kwargs.get("quantization_config", None)
+
+    # quantization_config / device_map 제외하고 full precision으로 로드
+    # (레이어 교체 전에 quantize하면 교체 시 quantization이 날아가기 때문)
+    init_kwargs = {k: v for k, v in load_kwargs.items()
+                   if k not in ("device_map", "quantization_config")}
     print(f"[load] Detected adaptive pruning: per-layer MLP sizes = {per_layer_sizes}")
     model = AutoModelForCausalLM.from_pretrained(
         model_path, ignore_mismatched_sizes=True, **init_kwargs
@@ -69,6 +77,44 @@ def _load_adaptive_model(model_path, load_kwargs):
 
     missing, unexpected = model.load_state_dict(state_dict, strict=False)
     print(f"[load] Adaptive model loaded. missing={len(missing)}, unexpected={len(unexpected)}")
+
+    # post-hoc quantization: 올바른 아키텍처 + 가중치 로드 후 적용
+    if quant_cfg is not None:
+        try:
+            from bitsandbytes.nn import Linear8bitLt, Linear4bit, Params4bit
+            bits = 4 if getattr(quant_cfg, "load_in_4bit", False) else 8
+            print(f"[load] Applying post-hoc {bits}bit quantization to MLP layers ...")
+            for li, layer in enumerate(model.model.layers):
+                mlp = layer.mlp
+                for attr in ("gate_proj", "up_proj", "down_proj"):
+                    lin = getattr(mlp, attr)
+                    if bits == 8:
+                        q = Linear8bitLt(
+                            lin.in_features, lin.out_features,
+                            bias=lin.bias is not None,
+                            has_fp16_weights=False,
+                        )
+                        q.weight = lin.weight
+                        if lin.bias is not None:
+                            q.bias = lin.bias
+                    else:  # 4bit
+                        q = Linear4bit(
+                            lin.in_features, lin.out_features,
+                            bias=lin.bias is not None,
+                            compute_dtype=torch_dtype,
+                            quant_type=getattr(quant_cfg, "bnb_4bit_quant_type", "nf4"),
+                        )
+                        q.weight = Params4bit(
+                            lin.weight.data, requires_grad=False,
+                            quant_type=getattr(quant_cfg, "bnb_4bit_quant_type", "nf4"),
+                        )
+                        if lin.bias is not None:
+                            q.bias = lin.bias
+                    setattr(mlp, attr, q)
+            print(f"[load] {bits}bit quantization applied.")
+        except Exception as e:
+            print(f"[load] Quantization failed ({e}), falling back to full precision.")
+
     model.cuda()
     return model
 

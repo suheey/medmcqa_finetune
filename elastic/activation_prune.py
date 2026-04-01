@@ -41,6 +41,14 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", "train"))
 
 from train_mc import FORMAT_FN, DATASET_FIELDS, load_mc_dataset, OPTION_MAP_4, OPTION_MAP_5
+from position_prune import (
+    POSITION_METHODS,
+    get_layer_budget_position,
+    measure_gradient_sensitivity,
+    get_layer_budget_from_gradient,
+    apply_position_keep,
+    find_nominal_for_target_compression,
+)
 
 
 # ── args ─────────────────────────────────────────────────────────────────────
@@ -75,6 +83,19 @@ def parse_args():
     p.add_argument("--reverse_weights", action="store_true",
                    help="activity weight 반전: activity 높은 레이어를 더 많이 drop "
                         "(기본은 activity 낮은 레이어를 더 많이 drop)")
+    p.add_argument("--position_method", type=str, default=None,
+                   choices=POSITION_METHODS,
+                   help="Position-based D1 layer budget method. "
+                        "D2 (neuron selection) always uses MAV. "
+                        "sigmoid_mono/gaussian_*/step_late: curve shapes; "
+                        "pos_grad: gradient sensitivity (backward pass).")
+    p.add_argument("--target_actual_compression", type=float, default=None,
+                   help="원하는 실제 평균 MLP drop %% (예: 60 → 전체 뉴런의 60%% 제거). "
+                        "지정 시 --keep_ratio 를 무시하고 binary search 로 nominal drop 을 자동 결정. "
+                        "position_method 와 함께 사용. (min_keep_ratio 는 0.01 로 자동 설정)")
+    p.add_argument("--max_layer_drop", type=float, default=100.0,
+                   help="단일 레이어 최대 drop %% 상한 (기본 100.0). "
+                        "기존 동작 재현 시 90.0 으로 설정.")
     return p.parse_args()
 
 
@@ -391,12 +412,22 @@ def main():
     score_dir = os.path.join(args.output_dir, "activation_scores")
     os.makedirs(score_dir, exist_ok=True)
 
+    # ── target_actual_compression: min_keep_ratio 를 0.01 로 자동 설정 ───────────
+    if args.target_actual_compression is not None:
+        if args.position_method is None:
+            raise ValueError("--target_actual_compression 은 --position_method 와 함께 사용해야 합니다.")
+        args.min_keep_ratio = 0.01
+
     print(f"\n{'='*60}")
     print(f"  Activation-based MLP Width Pruning")
     print(f"  model      : {args.model_path}")
     print(f"  dataset    : {args.dataset}")
-    print(f"  keep_ratio : {args.keep_ratio} ({args.keep_ratio*100:.0f}% kept)")
+    if args.target_actual_compression is not None:
+        print(f"  target_actual_compression : {args.target_actual_compression:.1f}%  (binary search)")
+    else:
+        print(f"  keep_ratio : {args.keep_ratio} ({args.keep_ratio*100:.0f}% kept)")
     print(f"  n_samples  : {args.n_samples}")
+    print(f"  max_layer_drop : {args.max_layer_drop:.1f}%")
     print(f"{'='*60}\n")
 
     # ── 모델 & 데이터 로드 ────────────────────────────────────────────────────
@@ -413,6 +444,25 @@ def main():
     fmt_fn = FORMAT_FN[args.dataset]
 
     intermediate_size = model.config.intermediate_size
+    num_layers_count = len(model.model.layers)
+
+    # ── target_actual_compression: binary search 로 nominal global_drop_pct 결정 ─
+    if args.target_actual_compression is not None and args.position_method != "pos_grad":
+        print(f"\n  [Binary Search] Finding nominal drop% for actual {args.target_actual_compression:.1f}% compression ...")
+        nominal_drop, actual_drop = find_nominal_for_target_compression(
+            method=args.position_method,
+            n_layers=num_layers_count,
+            target_actual_drop_pct=args.target_actual_compression,
+            min_keep_ratio=args.min_keep_ratio,
+            max_layer_drop=100.0,      # target_actual_compression 모드: cap 제거
+            step_w_early=0.50,         # target_actual_compression 모드: 앞 레이어도 자연스럽게 drop
+        )
+        print(f"  → nominal={nominal_drop:.2f}%  actual={actual_drop:.2f}%")
+        global_drop_pct = nominal_drop
+        args.keep_ratio = 1.0 - actual_drop / 100.0  # 참고용
+    else:
+        global_drop_pct = (1.0 - args.keep_ratio) * 100.0
+
     n_keep_target = max(
         int(intermediate_size * args.min_keep_ratio),
         int(intermediate_size * args.keep_ratio),
@@ -437,11 +487,41 @@ def main():
 
     # ── keep indices 선택 ─────────────────────────────────────────────────────
     num_layers = len(model.model.layers)
-    global_drop_pct = (1.0 - args.keep_ratio) * 100.0
+    # target_actual_compression 모드에서는 이미 global_drop_pct 가 설정됨
+    if args.target_actual_compression is None:
+        global_drop_pct = (1.0 - args.keep_ratio) * 100.0
 
     # adaptive_method 지정 시 자동으로 adaptive 모드
     method = args.adaptive_method
-    if method and method != "heuristic":
+    if args.position_method:
+        pos_method = args.position_method
+        if pos_method == "pos_grad":
+            print(f"\n[Step 3] Selecting keep indices  [POSITION: pos_grad]  "
+                  f"(global_drop={global_drop_pct:.1f}%)")
+            fmt_cfg = EVAL_FORMAT[args.dataset]
+            grad_sens = measure_gradient_sensitivity(
+                model, tokenizer, train_raw, fmt_cfg, args)
+            layer_keep_ratios = get_layer_budget_from_gradient(
+                grad_sens, global_drop_pct, min_keep_ratio=args.min_keep_ratio)
+        else:
+            print(f"\n[Step 3] Selecting keep indices  [POSITION: {pos_method}]  "
+                  f"(global_drop={global_drop_pct:.1f}%)")
+            # target_actual_compression 모드: max_layer_drop=100, step_w_early=0.5
+            # 일반 모드: 기존 기본값(max_layer_drop=90, step_w_early=0.15) 유지
+            if args.target_actual_compression is not None:
+                _max_ld    = 100.0
+                _step_we   = 0.50
+            else:
+                _max_ld    = args.max_layer_drop
+                _step_we   = 0.15
+            layer_keep_ratios = get_layer_budget_position(
+                pos_method, num_layers, global_drop_pct,
+                min_keep_ratio=args.min_keep_ratio,
+                max_layer_drop=_max_ld,
+                step_w_early=_step_we)
+        layer_keep = apply_position_keep(scores, layer_keep_ratios,
+                                          min_keep_ratio=args.min_keep_ratio)
+    elif method and method != "heuristic":
         print(f"\n[Step 3] Selecting keep indices  [RANK-WEIGHTED: {method}]  "
               f"(global_drop={global_drop_pct:.1f}%)")
         layer_keep = get_global_rankweighted_keep(
@@ -481,8 +561,12 @@ def main():
     print(f"\n  Avg drop across layers: {np.mean(actual_drop_pcts):.1f}%")
 
     # mask_final.json 형식으로 저장 (phase5 와 호환)
+    _method_tag = (f"position:{args.position_method}" if args.position_method
+                   else (f"rank_weighted:{method}" if (method and method != "heuristic")
+                         else ("adaptive_heuristic" if (args.adaptive or method == "heuristic")
+                               else "uniform")))
     mask_final = {
-        "method": "activation_based",
+        "method": _method_tag,
         "keep_ratio": args.keep_ratio,
         "n_samples": args.n_samples,
         "layers": {
