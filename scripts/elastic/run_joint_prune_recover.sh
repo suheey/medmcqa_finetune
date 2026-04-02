@@ -96,6 +96,14 @@ PRUNED_MODEL="${PRUNE_DIR}/pruned_model"
 echo ""
 echo "  Pruned model: ${PRUNED_MODEL}"
 
+# ── Step 1b: Pruning 결과 시각화 ─────────────────────────────────────────────
+echo ""
+echo "[Step 1b/3] Generating pruning plots..."
+"${PYTHON}" "${PROJECT_DIR}/viz/visualize_joint_prune.py" \
+    --prune_dir "${PRUNE_DIR}" \
+    --dataset   "${DATASET}" \
+    2>&1 | tee -a "${LOG_DIR}/prune_mlp${MLP_DROP_PCT}pct_strat${ATTN_STRATEGY}_${DATE_TAG}.log" || true
+
 # ── Step 2: Recovery Fine-Tuning ──────────────────────────────────────────────
 echo ""
 echo "[Step 2/3] Recovery fine-tuning (${RECOVER_EPOCHS} epochs, lr=1e-5)..."

@@ -398,6 +398,29 @@ def main():
     print(f"\n  MLP plan  - mean actual drop: {np.mean(mlp_actual_drops):.1f}%")
     print(f"  Attn plan - keep {num_kv_heads - n_remove_kv}/{num_kv_heads} KV groups per layer")
 
+    # ── Save per-layer pruning data (for visualization) ───────────────────────
+    attn_actual_drop_pct = n_remove_kv / num_kv_heads * 100.0
+    joint_layer_data = {
+        "intermediate_size": model.config.intermediate_size,
+        "num_kv_heads":      num_kv_heads,
+        "num_layers":        num_layers,
+        "mlp_drop_pct":      args.mlp_drop_pct,
+        "attn_drop_pct":     attn_drop_pct,
+        "attn_strategy":     args.attn_strategy,
+        "n_remove_kv":       n_remove_kv,
+        "layers": {
+            str(li): {
+                "mlp_keep_count":   len(mlp_keep_indices[li]),
+                "mlp_drop_pct":     float(mlp_actual_drops[li]),
+                "attn_keep_groups": attn_keep_groups[li],
+                "attn_drop_pct":    float(attn_actual_drop_pct),
+            }
+            for li in range(num_layers)
+        },
+    }
+    with open(os.path.join(args.output_dir, "joint_layer_data.json"), "w") as f:
+        json.dump(joint_layer_data, f, indent=2)
+
     # ── Apply pruning ─────────────────────────────────────────────────────────
     device = torch.device(args.device)
     model.to(device)
