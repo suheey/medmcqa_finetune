@@ -28,7 +28,7 @@ LOGS_FULL_DIR = os.environ.get(
     "/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune-results/logs/full"
 )
 
-ALL_DROPS    = [5, 10, 15, 20, 30, 50, 90]
+ALL_DROPS    = [5, 10, 15, 20, 30, 50, 60, 70, 80, 90]
 ALL_MODELS   = ["1b", "3b", "8b"]
 ALL_DATASETS = ["piqa", "medmcqa", "lex_glue"]
 
@@ -234,7 +234,7 @@ def print_table(prune, recover, full, adp_prune, adp_recover,
 
     COL   = 17
     LABEL = 13
-    MODEL = 13
+    MODEL = 20
 
     n_cols  = len(drops)
     total_w = MODEL + 3 + LABEL + 3 + n_cols * (COL + 3)
@@ -243,7 +243,7 @@ def print_table(prune, recover, full, adp_prune, adp_recover,
 
     # 발견된 method 목록 (METHOD_ORDER 순서)
     found_methods = sorted(
-        {m for (m, _, _) in list(adp_prune.keys()) + list(adp_recover.keys())},
+        {m for (m, _, _, _) in list(adp_prune.keys()) + list(adp_recover.keys())},
         key=lambda x: METHOD_ORDER.index(x) if x in METHOD_ORDER else 99
     )
     if methods_filter:
@@ -304,7 +304,7 @@ def print_table(prune, recover, full, adp_prune, adp_recover,
             for method in found_methods:
                 for model in models:
                     full_acc = full.get((dataset, model))
-                    tag = f"{method[:9]} [{model}]"
+                    tag = f"{method} [{model}]"
 
                     has_any = any(
                         adp_prune.get((method, dataset, model, d)) is not None or
@@ -343,7 +343,7 @@ def print_table(prune, recover, full, adp_prune, adp_recover,
                                     s = f"{r:.1f} ({fmt_delta(dp)})"
                                 else:
                                     s = f"{r:.1f}"
-                            cells.append(f"{s:^{COL}}")
+                                cells.append(f"{s:^{COL}}")
                         label = "" if show_prune else tag
                         print(f"{label:<{MODEL}} | {'+recov':>{LABEL}} | " + " | ".join(cells))
 

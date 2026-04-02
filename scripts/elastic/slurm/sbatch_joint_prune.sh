@@ -1,7 +1,16 @@
 #!/bin/bash
-# sbatch_position_prune_sweep_2.sh — gaussian_3q, gaussian_mid
+# sbatch_joint_prune.sh
+# 목적: Joint MLP Width + Attention Head Pruning 실험
+#       MLP: gaussian_3q position method + MAV neuron selection
+#       Attn: activation-based KV-group importance (GQA-aware)
 #
-#SBATCH --job-name=pos_prune_2_g3q_gmid
+# Strategies:
+#   A: attn_drop = mlp_drop * 0.25  (MLP-heavy)
+#   B: attn_drop = mlp_drop * 0.50  (balanced)
+# Datasets: piqa, medmcqa, lex_glue
+# MLP drop targets: 60, 70, 80, 90%
+#
+#SBATCH --job-name=joint_prune
 #SBATCH --gres=gpu:4
 #SBATCH --qos=qos-di-mid-low
 #SBATCH --cpus-per-task=64
@@ -29,15 +38,16 @@ cd "${PROJECT_ROOT}"
 chmod -R 777 "${HF_HOME}/" 2>/dev/null || true
 chmod -R 777 "${RESULTS_DIR}/" 2>/dev/null || true
 
-RUNNER_LOCAL="/tmp/run_position_prune_recover_$$.sh"
-cp "${ELASTIC_SCRIPT_DIR}/run_adaptive_prune_recover.sh" "${RUNNER_LOCAL}"
+RUNNER_LOCAL="/tmp/run_joint_prune_$$.sh"
+cp "${ELASTIC_SCRIPT_DIR}/run_joint_prune_recover.sh" "${RUNNER_LOCAL}"
 chmod 777 "${RUNNER_LOCAL}"
 
 # ── 파라미터 ────────────────────────────────────────────────────────────────
 DATE_TAG="${DATE_TAG:-$(date +%m%d)}"
 MODEL_SIZE="${MODEL_SIZE:-1b}"
 DATASETS="${DATASETS:-piqa,medmcqa,lex_glue}"
-DROP_STEPS="${DROP_STEPS:-5,10,15,20,30,50,90}"
+MLP_DROPS="${MLP_DROPS:-60,70,80,90}"
+ATTN_STRATEGIES="${ATTN_STRATEGIES:-A,B}"
 RECOVER_EPOCHS="${RECOVER_EPOCHS:-3}"
 N_SAMPLES="${N_SAMPLES:-500}"
 
@@ -63,24 +73,22 @@ PRETRAINED["1b"]="${PROJECT_ROOT}/models/Llama-3.2-1B"
 PRETRAINED["3b"]="${PROJECT_ROOT}/models/Llama-3.2-3B"
 PRETRAINED["8b"]="${PROJECT_ROOT}/models/Llama-3.1-8B"
 
-# ── Methods: gaussian_3q, gaussian_mid ──────────────────────────────────────
-ALL_METHODS=("gaussian_3q" "gaussian_mid")
+IFS=',' read -ra DATASET_LIST   <<< "${DATASETS}"
+IFS=',' read -ra MLP_DROP_LIST  <<< "${MLP_DROPS}"
+IFS=',' read -ra STRATEGY_LIST  <<< "${ATTN_STRATEGIES}"
 
-IFS=',' read -ra DATASET_LIST <<< "${DATASETS}"
-IFS=',' read -ra DROP_LIST    <<< "${DROP_STEPS}"
-
-TOTAL=$(( ${#ALL_METHODS[@]} * ${#DATASET_LIST[@]} * ${#DROP_LIST[@]} ))
+TOTAL=$(( ${#DATASET_LIST[@]} * ${#STRATEGY_LIST[@]} * ${#MLP_DROP_LIST[@]} ))
 
 echo "=================================================="
-echo "  Position-based Pruning Sweep [Part 2/4]"
-echo "  methods        : ${ALL_METHODS[*]}"
+echo "  Joint MLP + Attention Head Pruning Experiment"
 echo "  model_size     : ${MODEL_SIZE}"
 echo "  datasets       : ${DATASETS}"
-echo "  drop_steps     : ${DROP_STEPS}%"
+echo "  mlp_drops      : ${MLP_DROPS}%"
+echo "  attn_strategies: ${ATTN_STRATEGIES}  (A=0.25x / B=0.50x of mlp_drop)"
 echo "  recover_epochs : ${RECOVER_EPOCHS}"
 echo "  date_tag       : ${DATE_TAG}"
 echo "  total runs     : ${TOTAL}"
-echo "  순서: dataset → method → drop (skip if done)"
+echo "  순서: dataset → strategy → mlp_drop"
 echo "=================================================="
 
 for DATASET in "${DATASET_LIST[@]}"; do
@@ -104,33 +112,38 @@ for DATASET in "${DATASET_LIST[@]}"; do
     fi
     echo "  base_model: ${BASE_MODEL}  (${MODEL_SRC})"
 
-    for METHOD in "${ALL_METHODS[@]}"; do
+    for STRATEGY in "${STRATEGY_LIST[@]}"; do
         echo ""
         echo "  ╔══════════════════════════════════════════════════════╗"
-        echo "    [${DATASET}] Method: ${METHOD}"
+        echo "    [${DATASET}] Attn Strategy: ${STRATEGY}"
         echo "  ╚══════════════════════════════════════════════════════╝"
 
-        for DROP_PCT in "${DROP_LIST[@]}"; do
-            RECOVER_DIR="${RESULTS_DIR}/output/elastic/method/${METHOD}/${DATASET}/drop${DROP_PCT}pct_${DATE_TAG}/recover_ep${RECOVER_EPOCHS}"
+        for MLP_DROP in "${MLP_DROP_LIST[@]}"; do
+            if [ "${MODEL_SIZE}" = "1b" ]; then
+                RECOVER_DIR="${RESULTS_DIR}/output/joint/strat${STRATEGY}/${DATASET}/mlp${MLP_DROP}pct_${DATE_TAG}/recover_ep${RECOVER_EPOCHS}"
+            else
+                RECOVER_DIR="${RESULTS_DIR}/output/joint/strat${STRATEGY}/${MODEL_SIZE}/${DATASET}/mlp${MLP_DROP}pct_${DATE_TAG}/recover_ep${RECOVER_EPOCHS}"
+            fi
             EVAL_LOG="${RECOVER_DIR}/eval_final.log"
 
             if [ -f "${EVAL_LOG}" ] && grep -q "Accuracy" "${EVAL_LOG}" 2>/dev/null; then
-                echo "  [SKIP] ${DATASET}/${METHOD}/drop${DROP_PCT}% already done"
+                echo "  [SKIP] ${DATASET}/strat${STRATEGY}/mlp${MLP_DROP}% already done"
                 continue
             fi
 
             echo ""
-            echo "  ── [${DATASET}] [${METHOD}] drop ${DROP_PCT}% ──"
+            echo "  ── [${DATASET}] [strat${STRATEGY}] mlp_drop=${MLP_DROP}% ──"
 
             PROJECT_DIR="${PROJECT_ROOT}" \
-            ADAPTIVE_METHOD="${METHOD}" \
             RESULTS_DIR="${RESULTS_DIR}" \
+            MODEL_SIZE="${MODEL_SIZE}" \
             BATCH_SIZE="${BATCH_SIZE}" \
             ACCUM_STEPS="${ACCUM_STEPS}" \
             N_SAMPLES="${N_SAMPLES}" \
             bash "${RUNNER_LOCAL}" \
                 "${DATASET}" \
-                "${DROP_PCT}" \
+                "${MLP_DROP}" \
+                "${STRATEGY}" \
                 "${RECOVER_EPOCHS}" \
                 "${DATE_TAG}" \
                 "${BASE_MODEL}"
@@ -140,5 +153,5 @@ done
 
 echo ""
 echo "=================================================="
-echo "  Part 2 Done  |  methods: ${ALL_METHODS[*]}"
+echo "  Done  |  strategies: ${ATTN_STRATEGIES}  |  mlp_drops: ${MLP_DROPS}%"
 echo "=================================================="

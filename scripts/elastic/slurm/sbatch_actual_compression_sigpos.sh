@@ -1,9 +1,15 @@
 #!/bin/bash
-# sbatch_position_prune_sweep_1.sh — sigmoid_mono, gaussian_end
+# sbatch_actual_compression_sigpos.sh
+# 목적: 실제 뉴런 drop 60/70/80/90% 달성 실험
+#       (binary search로 nominal drop% 자동 결정)
 #
-#SBATCH --job-name=pos_prune_1_sig_gend
+# Methods: sigmoid_mono, pos_grad
+# Datasets: piqa, medmcqa, lex_glue
+# Actual drop targets: 60, 70, 80, 90%
+#
+#SBATCH --job-name=actual_comp_sigpos
 #SBATCH --gres=gpu:4
-#SBATCH --qos=qos-di-mid-high
+#SBATCH --qos=qos-di-mid-low
 #SBATCH --cpus-per-task=64
 #SBATCH --mem=960G
 #SBATCH --time=96:00:00
@@ -29,7 +35,7 @@ cd "${PROJECT_ROOT}"
 chmod -R 777 "${HF_HOME}/" 2>/dev/null || true
 chmod -R 777 "${RESULTS_DIR}/" 2>/dev/null || true
 
-RUNNER_LOCAL="/tmp/run_position_prune_recover_$$.sh"
+RUNNER_LOCAL="/tmp/run_actual_comp_$$.sh"
 cp "${ELASTIC_SCRIPT_DIR}/run_adaptive_prune_recover.sh" "${RUNNER_LOCAL}"
 chmod 777 "${RUNNER_LOCAL}"
 
@@ -37,7 +43,8 @@ chmod 777 "${RUNNER_LOCAL}"
 DATE_TAG="${DATE_TAG:-$(date +%m%d)}"
 MODEL_SIZE="${MODEL_SIZE:-1b}"
 DATASETS="${DATASETS:-piqa,medmcqa,lex_glue}"
-DROP_STEPS="${DROP_STEPS:-5,10,15,20,30,50,90}"
+# 실제 compression 목표 (%)
+ACTUAL_DROPS="${ACTUAL_DROPS:-60,70,80,90}"
 RECOVER_EPOCHS="${RECOVER_EPOCHS:-3}"
 N_SAMPLES="${N_SAMPLES:-500}"
 
@@ -63,24 +70,24 @@ PRETRAINED["1b"]="${PROJECT_ROOT}/models/Llama-3.2-1B"
 PRETRAINED["3b"]="${PROJECT_ROOT}/models/Llama-3.2-3B"
 PRETRAINED["8b"]="${PROJECT_ROOT}/models/Llama-3.1-8B"
 
-# ── Methods: sigmoid_mono, gaussian_end ─────────────────────────────────────
-ALL_METHODS=("sigmoid_mono" "gaussian_end")
+# ── Methods ───────────────────────────────────────────────────────────────────
+ALL_METHODS=("sigmoid_mono" "pos_grad")
 
-IFS=',' read -ra DATASET_LIST <<< "${DATASETS}"
-IFS=',' read -ra DROP_LIST    <<< "${DROP_STEPS}"
+IFS=',' read -ra DATASET_LIST     <<< "${DATASETS}"
+IFS=',' read -ra ACTUAL_DROP_LIST <<< "${ACTUAL_DROPS}"
 
-TOTAL=$(( ${#ALL_METHODS[@]} * ${#DATASET_LIST[@]} * ${#DROP_LIST[@]} ))
+TOTAL=$(( ${#ALL_METHODS[@]} * ${#DATASET_LIST[@]} * ${#ACTUAL_DROP_LIST[@]} ))
 
 echo "=================================================="
-echo "  Position-based Pruning Sweep [Part 1/4]"
+echo "  Actual Compression Experiment"
 echo "  methods        : ${ALL_METHODS[*]}"
 echo "  model_size     : ${MODEL_SIZE}"
 echo "  datasets       : ${DATASETS}"
-echo "  drop_steps     : ${DROP_STEPS}%"
+echo "  actual_drops   : ${ACTUAL_DROPS}%  (binary search로 nominal 자동 결정)"
 echo "  recover_epochs : ${RECOVER_EPOCHS}"
 echo "  date_tag       : ${DATE_TAG}"
 echo "  total runs     : ${TOTAL}"
-echo "  순서: dataset → method → drop (skip if done)"
+echo "  순서: dataset → method → actual_drop"
 echo "=================================================="
 
 for DATASET in "${DATASET_LIST[@]}"; do
@@ -110,17 +117,17 @@ for DATASET in "${DATASET_LIST[@]}"; do
         echo "    [${DATASET}] Method: ${METHOD}"
         echo "  ╚══════════════════════════════════════════════════════╝"
 
-        for DROP_PCT in "${DROP_LIST[@]}"; do
-            RECOVER_DIR="${RESULTS_DIR}/output/elastic/method/${METHOD}/${DATASET}/drop${DROP_PCT}pct_${DATE_TAG}/recover_ep${RECOVER_EPOCHS}"
+        for ACTUAL_DROP in "${ACTUAL_DROP_LIST[@]}"; do
+            RECOVER_DIR="${RESULTS_DIR}/output/elastic/method/${METHOD}/${DATASET}/actual${ACTUAL_DROP}pct_${DATE_TAG}/recover_ep${RECOVER_EPOCHS}"
             EVAL_LOG="${RECOVER_DIR}/eval_final.log"
 
             if [ -f "${EVAL_LOG}" ] && grep -q "Accuracy" "${EVAL_LOG}" 2>/dev/null; then
-                echo "  [SKIP] ${DATASET}/${METHOD}/drop${DROP_PCT}% already done"
+                echo "  [SKIP] ${DATASET}/${METHOD}/actual${ACTUAL_DROP}% already done"
                 continue
             fi
 
             echo ""
-            echo "  ── [${DATASET}] [${METHOD}] drop ${DROP_PCT}% ──"
+            echo "  ── [${DATASET}] [${METHOD}] actual ${ACTUAL_DROP}% ──"
 
             PROJECT_DIR="${PROJECT_ROOT}" \
             ADAPTIVE_METHOD="${METHOD}" \
@@ -128,9 +135,10 @@ for DATASET in "${DATASET_LIST[@]}"; do
             BATCH_SIZE="${BATCH_SIZE}" \
             ACCUM_STEPS="${ACCUM_STEPS}" \
             N_SAMPLES="${N_SAMPLES}" \
+            TARGET_ACTUAL_COMPRESSION="${ACTUAL_DROP}" \
             bash "${RUNNER_LOCAL}" \
                 "${DATASET}" \
-                "${DROP_PCT}" \
+                "${ACTUAL_DROP}" \
                 "${RECOVER_EPOCHS}" \
                 "${DATE_TAG}" \
                 "${BASE_MODEL}"
@@ -140,5 +148,5 @@ done
 
 echo ""
 echo "=================================================="
-echo "  Part 1 Done  |  methods: ${ALL_METHODS[*]}"
+echo "  Done  |  methods: ${ALL_METHODS[*]}  |  actual_drops: ${ACTUAL_DROPS}%"
 echo "=================================================="
