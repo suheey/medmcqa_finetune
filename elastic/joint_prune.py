@@ -455,6 +455,14 @@ def main():
     model.config.num_attention_heads   = new_num_q
     model.config.num_key_value_heads   = new_num_kv
 
+    # MLP per-layer sizes → train_full_mc.py의 _load_model_adaptive 에서 참조
+    # activation_prune.py 와 동일한 방식으로 저장
+    kept_sizes = [len(mlp_keep_indices[li]) for li in range(num_layers)]
+    if len(set(kept_sizes)) == 1:
+        model.config.intermediate_size = kept_sizes[0]
+    else:
+        model.config.mlp_intermediate_sizes = kept_sizes
+
     emb_params = model.config.vocab_size * model.config.hidden_size
     total_before = total_mlp_before + total_attn_before + emb_params
     total_after  = total_mlp_after  + total_attn_after  + emb_params
