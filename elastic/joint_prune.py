@@ -230,16 +230,15 @@ def prune_mlp_layer(mlp, keep_idx, device):
 
 # ── Step 4: prune attention KV groups ────────────────────────────────────────
 
-def prune_attn_layer(attn, keep_groups, device):
+def prune_attn_layer(attn, keep_groups, device, num_q, num_kv, head_dim):
     """
     keep_groups: sorted list of KV group indices to KEEP.
     Physically removes corresponding rows/cols from q/k/v/o_proj weights.
     Updates attn config attributes in-place.
+
+    num_q, num_kv, head_dim: pass from model.config to avoid version-dependent
+    attribute access on LlamaAttention (num_heads may not exist in all versions).
     """
-    cfg      = attn.config if hasattr(attn, "config") else None
-    num_q    = attn.num_heads
-    num_kv   = attn.num_key_value_heads
-    head_dim = attn.head_dim
     group_sz = num_q // num_kv
 
     keep_groups_set = set(keep_groups)
@@ -406,21 +405,23 @@ def main():
     total_mlp_before = total_mlp_after = 0
     total_attn_before = total_attn_after = 0
 
+    H      = model.config.hidden_size
+    I_orig = model.config.intermediate_size
+    num_q_orig  = model.config.num_attention_heads
+    num_kv_orig = model.config.num_key_value_heads
+    hd     = H // num_q_orig
+
     for li, layer in enumerate(model.model.layers):
         # MLP
-        I = model.config.intermediate_size
-        total_mlp_before += 3 * I * model.config.hidden_size
+        total_mlp_before += 3 * I_orig * H
         prune_mlp_layer(layer.mlp, mlp_keep_indices[li], device)
         I_new = len(mlp_keep_indices[li])
-        total_mlp_after += 3 * I_new * model.config.hidden_size
+        total_mlp_after += 3 * I_new * H
 
         # Attn
-        H = model.config.hidden_size
-        num_q  = model.config.num_attention_heads
-        num_kv = model.config.num_key_value_heads
-        hd     = H // num_q
-        total_attn_before += (num_q + num_kv * 2) * hd * H + num_q * hd * H
-        prune_attn_layer(layer.self_attn, attn_keep_groups[li], device)
+        total_attn_before += (num_q_orig + num_kv_orig * 2) * hd * H + num_q_orig * hd * H
+        prune_attn_layer(layer.self_attn, attn_keep_groups[li], device,
+                         num_q=num_q_orig, num_kv=num_kv_orig, head_dim=hd)
         n_kv_new = num_kv_heads - n_remove_kv
         n_q_new  = n_kv_new * group_sz
         total_attn_after += (n_q_new + n_kv_new * 2) * hd * H + n_q_new * hd * H
