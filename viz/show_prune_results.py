@@ -11,6 +11,7 @@ show_prune_results.py — Activation Pruning 결과 테이블 출력
     python viz/show_prune_results.py --no-prune               # +recov 행 숨김
     python viz/show_prune_results.py --no-adaptive            # adaptive 행 전체 숨김
     python viz/show_prune_results.py --method median top10    # 특정 method만
+    python viz/show_prune_results.py --joint                  # joint_A / joint_B 결과 포함
 """
 
 import argparse
@@ -23,6 +24,10 @@ RESULTS_DIR = os.environ.get(
     "RESULTS_DIR",
     "/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune-results/output/elastic"
 )
+JOINT_DIR = os.environ.get(
+    "JOINT_DIR",
+    "/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune-results/output/joint"
+)
 LOGS_FULL_DIR = os.environ.get(
     "LOGS_FULL_DIR",
     "/nfsdata/home/suhee.yoon/exp_techqa/medmcqa-finetune-results/logs/full"
@@ -33,7 +38,8 @@ ALL_MODELS   = ["1b", "3b", "8b"]
 ALL_DATASETS = ["piqa", "medmcqa", "lex_glue"]
 
 # 표시 순서 (발견된 것만 출력)
-METHOD_ORDER = ["heuristic", "median", "top10", "alive", "median_rev", "top10_rev", "alive_rev"]
+METHOD_ORDER = ["heuristic", "median", "top10", "alive", "median_rev", "top10_rev", "alive_rev",
+                "joint_A", "joint_B"]
 
 
 # ── 로더 ─────────────────────────────────────────────────────────────────────
@@ -180,6 +186,86 @@ def load_all_adaptive_prune(date_filter=None, model_filter=None):
                     key = (method, dataset, model, drop)
                     if key not in results or date > results[key][1]:
                         results[key] = (float(acc), date)
+            except Exception:
+                pass
+    return {k: v[0] for k, v in results.items()}
+
+
+def _parse_joint_entry(strat_dir, rel_path):
+    """
+    joint/strat{X}/[{model}/]{dataset}/mlp{drop}pct_{date}/... 경로 파싱.
+    반환: (dataset, model, drop, date) or None
+    """
+    SIZES = {"1b", "3b", "8b"}
+    parts = rel_path.lstrip("/").split("/")
+    if parts[0] in SIZES:
+        model, dataset = parts[0], parts[1]
+        drop_dir = parts[2] if len(parts) > 2 else ""
+    else:
+        model, dataset = "1b", parts[0]
+        drop_dir = parts[1] if len(parts) > 1 else ""
+    m = re.search(r'mlp(\d+)pct_(\d+)', drop_dir)
+    if not m:
+        return None
+    return dataset, model, int(m.group(1)), m.group(2)
+
+
+def load_joint_prune(date_filter=None, model_filter=None):
+    """joint/strat{X}/[{model}/]{dataset}/mlp{drop}pct_{date}/prune_report.json 탐색.
+    반환: {("joint_A"|"joint_B", dataset, model, drop): accuracy}"""
+    results = {}
+    for strat_dir in glob.glob(f"{JOINT_DIR}/strat*/"):
+        strat = os.path.basename(os.path.normpath(strat_dir))   # "stratA" or "stratB"
+        method = f"joint_{strat[-1]}"                            # "joint_A" or "joint_B"
+        for f in glob.glob(f"{strat_dir}**/prune_report.json", recursive=True):
+            rel = f.replace(strat_dir, "")
+            parsed = _parse_joint_entry(strat_dir, rel)
+            if parsed is None:
+                continue
+            dataset, model, drop, date = parsed
+            if model_filter and model not in model_filter:
+                continue
+            if date_filter and date != date_filter:
+                continue
+            try:
+                d = json.load(open(f))
+                acc = d.get("pruned_accuracy")
+                if acc is not None:
+                    key = (method, dataset, model, drop)
+                    if key not in results or date > results[key][1]:
+                        results[key] = (float(acc), date)
+            except Exception:
+                pass
+    return {k: v[0] for k, v in results.items()}
+
+
+def load_joint_recover(date_filter=None, model_filter=None):
+    """joint/strat{X}/[{model}/]{dataset}/mlp{drop}pct_{date}/recover_ep*/eval_final.log 탐색.
+    반환: {("joint_A"|"joint_B", dataset, model, drop): accuracy}"""
+    results = {}
+    for strat_dir in glob.glob(f"{JOINT_DIR}/strat*/"):
+        strat = os.path.basename(os.path.normpath(strat_dir))
+        method = f"joint_{strat[-1]}"
+        for f in glob.glob(f"{strat_dir}**/recover_ep*/eval_final.log", recursive=True):
+            rel = f.replace(strat_dir, "")
+            parsed = _parse_joint_entry(strat_dir, rel)
+            if parsed is None:
+                continue
+            dataset, model, drop, date = parsed
+            if model_filter and model not in model_filter:
+                continue
+            if date_filter and date != date_filter:
+                continue
+            try:
+                acc = None
+                for line in open(f):
+                    if "Accuracy" in line:
+                        val = line.strip().split()[-1].replace("%", "")
+                        acc = float(val)
+                if acc is not None:
+                    key = (method, dataset, model, drop)
+                    if key not in results or date > results[key][1]:
+                        results[key] = (acc, date)
             except Exception:
                 pass
     return {k: v[0] for k, v in results.items()}
@@ -359,6 +445,7 @@ def print_table(prune, recover, full, adp_prune, adp_recover,
     print("* prune  'acc (Δfull)'         : pruning 직후 accuracy, (full 대비 증감)")
     print("* +recov 'acc (Δprune/Δfull)'  : recovery 후 accuracy, (prune 대비 증감 / full 대비 증감)")
     print("* adaptive methods: heuristic / median / top10 / alive / *_rev")
+    print("* joint_A / joint_B: MLP(gaussian_3q) + Attn head joint pruning (drop% = MLP drop%)")
 
 
 def main():
@@ -373,12 +460,18 @@ def main():
     p.add_argument("--no-prune",    action="store_true")
     p.add_argument("--no-full",     action="store_true")
     p.add_argument("--no-adaptive", action="store_true")
+    p.add_argument("--joint",       action="store_true",
+                   help="joint_A / joint_B 결과 포함 (MLP+Attn joint pruning)")
     p.add_argument("--results-dir", default=None)
+    p.add_argument("--joint-dir",   default=None,
+                   help="joint pruning 결과 디렉토리 (기본: JOINT_DIR 환경변수 또는 output/joint)")
     args = p.parse_args()
 
-    global RESULTS_DIR
+    global RESULTS_DIR, JOINT_DIR
     if args.results_dir:
         RESULTS_DIR = args.results_dir
+    if args.joint_dir:
+        JOINT_DIR = args.joint_dir
 
     datasets = args.dataset or ALL_DATASETS
     models   = args.model   or ALL_MODELS
@@ -400,6 +493,11 @@ def main():
     full        = load_full()
     adp_prune   = load_all_adaptive_prune(args.date, model_filter=models)
     adp_recover = load_all_adaptive_recover(args.date, model_filter=models)
+
+    if args.joint:
+        print(f"[Loading joint results from {JOINT_DIR}]")
+        adp_prune.update(load_joint_prune(args.date, model_filter=models))
+        adp_recover.update(load_joint_recover(args.date, model_filter=models))
 
     n_prune     = sum(1 for (ds, mo, _) in prune   if ds in datasets and mo in models)
     n_recover   = sum(1 for (ds, mo, _) in recover if ds in datasets and mo in models)
