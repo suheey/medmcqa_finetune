@@ -340,9 +340,8 @@ def build_param_table(adp_prune, adp_recover, models, datasets,
 
 def fmt_delta(val):
     if val is None:
-        return "    -"
-    sign = "+" if val >= 0 else ""
-    return f"{sign}{val:.1f}"
+        return "  -  "
+    return f"{val:+5.1f}"
 
 
 def print_table(full, param_table, models, datasets, levels,
@@ -355,7 +354,7 @@ def print_table(full, param_table, models, datasets, levels,
     if methods_filter:
         found_methods = [m for m in found_methods if m in methods_filter]
 
-    COL   = 16
+    COL   = 21
     LABEL = 13
     MODEL = 22
 
