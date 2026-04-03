@@ -26,8 +26,6 @@ LOGS_FULL_DIR = os.environ.get(
 ALL_MODELS   = ["1b", "3b", "7b", "8b"]
 ALL_DATASETS = ["piqa", "medmcqa", "lex_glue"]
 
-PARAM_LEVELS = [97, 93, 90, 87, 81, 75, 68, 61, 54, 48, 41]
-PARAM_TOL    = 4.0   # ±4% (TrimLLM은 레이어 단위라 이산적)
 
 # ── 모델 아키텍처 상수 ─────────────────────────────────────────────────────────
 MODEL_ARCH = {
@@ -73,13 +71,6 @@ def total_params_M(model_size):
     if model_size not in MODEL_ARCH:
         return None
     return _total_params(MODEL_ARCH[model_size]) / 1e6
-
-
-def nearest_level(rem_pct, levels=PARAM_LEVELS, tol=PARAM_TOL):
-    if rem_pct is None:
-        return None
-    best = min(levels, key=lambda l: abs(l - rem_pct))
-    return best if abs(best - rem_pct) <= tol else None
 
 
 # ── 결과 로더 ─────────────────────────────────────────────────────────────────
@@ -146,29 +137,6 @@ def load_trimllm(model_filter=None, dataset_filter=None):
     return results
 
 
-# ── 파라미터 레벨 테이블 구성 ─────────────────────────────────────────────────
-
-def build_param_table(trimllm, models, datasets):
-    """
-    반환: {(model, dataset, level): (accuracy, actual_rem_pct, num_drops)}
-    """
-    table = {}
-    for (model, dataset, num_drops), acc in trimllm.items():
-        if model not in models or dataset not in datasets:
-            continue
-        rem_pct = remaining_params_pct(model, num_drops)
-        level   = nearest_level(rem_pct)
-        if level is None:
-            continue
-        key = (model, dataset, level)
-        if key in table:
-            _, existing_rem, _ = table[key]
-            if abs(existing_rem - level) <= abs(rem_pct - level):
-                continue
-        table[key] = (acc, rem_pct, num_drops)
-    return table
-
-
 # ── 테이블 출력 ───────────────────────────────────────────────────────────────
 
 def fmt_delta(val):
@@ -177,75 +145,72 @@ def fmt_delta(val):
     return f"{val:+5.1f}"
 
 
-def print_table(full, param_table, trimllm_raw, models, datasets, levels):
-    # 실제 데이터 있는 레벨만
-    active_levels = [lv for lv in levels
-                     if any((mo, ds, lv) in param_table
-                            for mo in models for ds in datasets)]
-    if not active_levels:
+def print_table(full, trimllm, models, datasets):
+    # 컬럼: 데이터에서 발견된 num_drops 전체 (rem_pct 내림차순)
+    all_drops = sorted(
+        {nd for (mo, ds, nd) in trimllm if mo in models and ds in datasets}
+    )
+    if not all_drops:
         print("  결과 없음.")
         return
 
-    COL   = 22
+    # 모든 모델에서 rem_pct를 계산해 헤더용 대표값 선정 (첫 번째 발견 모델 기준)
+    def col_label(nd):
+        ref_model = next((mo for mo in models
+                          if remaining_params_pct(mo, nd) is not None), None)
+        if ref_model is None:
+            return f"drop{nd}"
+        rem = remaining_params_pct(ref_model, nd)
+        return f"drop{nd} ({rem:.0f}%)"
+
+    COL   = 21
     LABEL = 14
     MODEL = 18
 
-    n_cols  = len(active_levels)
-    total_w = MODEL + 3 + LABEL + 3 + n_cols * (COL + 3)
+    col_labels   = [col_label(nd) for nd in all_drops]
+    n_cols       = len(all_drops)
+    total_w      = MODEL + 3 + LABEL + 3 + n_cols * (COL + 3)
 
     header = (f"{'Model [=full%]':<{MODEL}} | {'':>{LABEL}} | "
-              + " | ".join(f"{'≈'+str(lv)+'% params':^{COL}}" for lv in active_levels))
+              + " | ".join(f"{lbl:^{COL}}" for lbl in col_labels))
 
     for dataset in datasets:
         print()
         print("=" * total_w)
         print(f"  {dataset.upper()}")
         print("=" * total_w)
-
-        # 헤더 아래 실제 num_drops 정보 참고용
-        for model in models:
-            tm = total_params_M(model)
-            full_acc = full.get((dataset, model))
-            if tm and any((model, dataset, _) in trimllm_raw
-                          for _ in range(100)):
-                full_str = f"{full_acc:.1f}" if full_acc else "-"
-                drop_info = []
-                for lv in active_levels:
-                    entry = param_table.get((model, dataset, lv))
-                    if entry:
-                        drop_info.append(f"≈{lv}%→drop{entry[2]}")
-                print(f"  {model}: total={tm:.0f}M  full={full_str}%"
-                      + (f"  ({', '.join(drop_info)})" if drop_info else ""))
-        print()
         print(header)
         print("-" * total_w)
 
         for model in models:
-            full_acc = full.get((dataset, model))
-            full_label = f"{model} [={full_acc:.1f}]" if full_acc else f"{model}"
+            full_acc  = full.get((dataset, model))
+            full_label = f"{model} [={full_acc:.1f}]" if full_acc else model
+            tm = total_params_M(model)
 
-            has_any = any((model, dataset, lv) in param_table for lv in active_levels)
+            has_any = any((model, dataset, nd) in trimllm for nd in all_drops)
             if not has_any:
                 continue
 
             cells = []
-            for lv in active_levels:
-                entry = param_table.get((model, dataset, lv))
-                if entry is None:
+            for nd in all_drops:
+                acc = trimllm.get((model, dataset, nd))
+                if acc is None:
                     cells.append(f"{'':^{COL}}")
                 else:
-                    acc, rem, nd = entry
-                    df = fmt_delta(acc - full_acc) if full_acc else "     "
-                    s  = f"{acc:.1f} ({df}) [{rem:.0f}%,d{nd}]"
+                    rem = remaining_params_pct(model, nd)
+                    df  = fmt_delta(acc - full_acc) if full_acc else "     "
+                    rem_str = f"{rem:.0f}%" if rem is not None else "?"
+                    s   = f"{acc:.1f} ({df}) [{rem_str}]"
                     cells.append(f"{s:^{COL}}")
 
-            print(f"{full_label:<{MODEL}} | {'best ckpt':>{LABEL}} | " + " | ".join(cells))
+            info = f"  ({tm:.0f}M total)" if tm else ""
+            print(f"{full_label:<{MODEL}} | {'best ckpt':>{LABEL}} | " + " | ".join(cells) + info)
 
         print()
 
     print()
-    print("* ≈X% params: 원본 대비 남은 파라미터 비율 (±4% 허용 오차)")
-    print("* (Δfull): full FT 대비 증감  |  [XX%,dN]: 실제 rem% / 제거 레이어 수")
+    print("* drop{N} ({X}%): N = 제거 레이어 수, X = 남은 파라미터 % (모델 크기 기준)")
+    print("* (Δfull): full FT 대비 증감  |  [XX%]: 실제 남은 파라미터 %")
     print("* TrimLLM은 레이어 전체(MLP+Attn) 제거 → 같은 rem%에서 MLP-only 대비 Attn 손실 더 큼")
 
 
@@ -267,15 +232,15 @@ def main():
 
     print(f"[TrimLLM results from {LOGS_DIR}]")
 
-    full        = load_full()
-    trimllm_raw = load_trimllm(model_filter=models, dataset_filter=datasets)
-    param_table = build_param_table(trimllm_raw, models, datasets)
+    full    = load_full()
+    trimllm = load_trimllm(model_filter=models, dataset_filter=datasets)
 
-    found = {(mo, ds) for (mo, ds, _) in trimllm_raw if mo in models and ds in datasets}
-    print(f"[Found: {len(trimllm_raw)} entries, {len(found)} (model,dataset) pairs]")
-    print(f"[Param levels used: {[lv for lv in PARAM_LEVELS if any((mo,ds,lv) in param_table for mo in models for ds in datasets)]}]\n")
+    found     = {(mo, ds) for (mo, ds, _) in trimllm if mo in models and ds in datasets}
+    all_drops = sorted({nd for (_, _, nd) in trimllm})
+    print(f"[Found: {len(trimllm)} entries, {len(found)} (model,dataset) pairs]")
+    print(f"[Drop counts: {all_drops}]\n")
 
-    print_table(full, param_table, trimllm_raw, models, datasets, PARAM_LEVELS)
+    print_table(full, trimllm, models, datasets)
 
 
 if __name__ == "__main__":
