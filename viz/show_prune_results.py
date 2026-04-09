@@ -15,6 +15,7 @@ show_prune_results.py — Activation Pruning 결과 테이블 출력
 """
 
 import argparse
+import csv
 import glob
 import json
 import os
@@ -448,6 +449,169 @@ def print_table(prune, recover, full, adp_prune, adp_recover,
     print("* joint_A / joint_B: MLP(gaussian_3q) + Attn head joint pruning (drop% = MLP drop%)")
 
 
+def collect_rows(full, adp_recover, datasets, models, drops, methods_filter):
+    """테이블 데이터를 dict 리스트로 수집 (CSV/plot용)."""
+    rows = []
+    found_methods = sorted(
+        {m for (m, _, _, _) in adp_recover},
+        key=lambda x: METHOD_ORDER.index(x) if x in METHOD_ORDER else 99
+    )
+    if methods_filter:
+        found_methods = [m for m in found_methods if m in methods_filter]
+
+    for dataset in datasets:
+        for model in models:
+            full_acc = full.get((dataset, model))
+            for method in found_methods:
+                for drop in drops:
+                    acc = adp_recover.get((method, dataset, model, drop))
+                    if acc is None:
+                        continue
+                    rows.append({
+                        "dataset": dataset,
+                        "model":   model,
+                        "method":  method,
+                        "drop_pct": drop,
+                        "accuracy": round(acc, 2),
+                        "full_acc": round(full_acc, 2) if full_acc is not None else None,
+                        "delta_full": round(acc - full_acc, 2) if full_acc is not None else None,
+                    })
+    return rows
+
+
+def save_csv(rows, path):
+    if not rows:
+        print(f"[CSV] no data to save.")
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fieldnames = ["dataset", "model", "method", "drop_pct",
+                  "accuracy", "full_acc", "delta_full"]
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fieldnames)
+        w.writeheader()
+        w.writerows(rows)
+    print(f"[CSV] saved → {path}  ({len(rows)} rows)")
+
+
+def save_plots(rows, full, path_prefix, datasets, models):
+    """데이터셋별 accuracy vs drop% 라인 플롯."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        print("[PLOT] matplotlib not available, skipping.")
+        return []
+
+    if not rows:
+        print("[PLOT] no data.")
+        return []
+
+    # method → color
+    all_methods = sorted({r["method"] for r in rows},
+                         key=lambda x: METHOD_ORDER.index(x) if x in METHOD_ORDER else 99)
+    cmap   = plt.cm.tab10
+    colors = {m: cmap(i % 10) for i, m in enumerate(all_methods)}
+    styles = {"joint_A": "-", "joint_B": "--",
+              "gaussian_3q": "-", "sigmoid_mono": "--", "step_late": "-."}
+
+    saved = []
+    for dataset in datasets:
+        for model in models:
+            ds_rows = [r for r in rows if r["dataset"] == dataset and r["model"] == model]
+            if not ds_rows:
+                continue
+
+            fig, ax = plt.subplots(figsize=(9, 5.5))
+            full_acc = full.get((dataset, model))
+
+            if full_acc is not None:
+                ax.axhline(full_acc, color="black", linewidth=1.5,
+                           linestyle=":", label=f"Full FT ({full_acc:.1f}%)")
+
+            for method in all_methods:
+                m_rows = sorted([r for r in ds_rows if r["method"] == method],
+                                key=lambda r: r["drop_pct"])
+                if not m_rows:
+                    continue
+                xs = [r["drop_pct"] for r in m_rows]
+                ys = [r["accuracy"] for r in m_rows]
+                ls = styles.get(method, "-")
+                ax.plot(xs, ys, "o" + ls, color=colors[method],
+                        linewidth=2.2, markersize=7, label=method)
+
+            ax.set_xlabel("MLP Drop %", fontsize=12)
+            ax.set_ylabel("Accuracy (%)", fontsize=12)
+            ax.set_title(f"{dataset.upper()} — {model}  |  Recovery Accuracy vs Drop%",
+                         fontsize=12, fontweight="bold")
+            ax.legend(fontsize=9, loc="lower left")
+            ax.grid(linestyle="--", alpha=0.4)
+            ax.set_xlim(left=0)
+
+            # delta subplot (우측 y축)
+            ax2 = ax.twinx()
+            for method in all_methods:
+                m_rows = sorted([r for r in ds_rows
+                                 if r["method"] == method and r["delta_full"] is not None],
+                                key=lambda r: r["drop_pct"])
+                if not m_rows:
+                    continue
+                xs = [r["drop_pct"] for r in m_rows]
+                ys = [r["delta_full"] for r in m_rows]
+                ax2.plot(xs, ys, "s:", color=colors[method],
+                         linewidth=1.2, markersize=4, alpha=0.5)
+            ax2.axhline(0, color="black", linewidth=0.8, linestyle="-", alpha=0.3)
+            ax2.set_ylabel("Δ vs Full FT (pp)", fontsize=10, color="gray")
+            ax2.tick_params(axis="y", colors="gray")
+
+            fig.tight_layout()
+            path = f"{path_prefix}_{dataset}_{model}.png"
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fig.savefig(path, dpi=150, bbox_inches="tight")
+            plt.close(fig)
+            saved.append(path)
+            print(f"[PLOT] saved → {path}")
+
+    # 전체 데이터셋 한눈에 (서브플롯)
+    if len(datasets) > 1:
+        fig, axes = plt.subplots(1, len(datasets),
+                                 figsize=(7 * len(datasets), 5.5), sharey=False)
+        if len(datasets) == 1:
+            axes = [axes]
+        for ax, dataset in zip(axes, datasets):
+            full_acc = full.get((dataset, models[0])) if models else None
+            if full_acc is not None:
+                ax.axhline(full_acc, color="black", linewidth=1.3,
+                           linestyle=":", label=f"Full FT ({full_acc:.1f}%)")
+            for method in all_methods:
+                m_rows = sorted(
+                    [r for r in rows
+                     if r["dataset"] == dataset and r["method"] == method],
+                    key=lambda r: r["drop_pct"])
+                if not m_rows:
+                    continue
+                xs = [r["drop_pct"] for r in m_rows]
+                ys = [r["accuracy"] for r in m_rows]
+                ax.plot(xs, ys, "o" + styles.get(method, "-"),
+                        color=colors[method], linewidth=2.2,
+                        markersize=7, label=method)
+            ax.set_title(dataset.upper(), fontsize=12, fontweight="bold")
+            ax.set_xlabel("MLP Drop %"); ax.set_ylabel("Accuracy (%)")
+            ax.legend(fontsize=8, loc="lower left")
+            ax.grid(linestyle="--", alpha=0.4)
+
+        fig.suptitle("Recovery Accuracy vs Drop% — All Datasets",
+                     fontsize=13, fontweight="bold", y=1.01)
+        fig.tight_layout()
+        overview = f"{path_prefix}_overview.png"
+        fig.savefig(overview, dpi=150, bbox_inches="tight")
+        plt.close(fig)
+        saved.append(overview)
+        print(f"[PLOT] saved → {overview}")
+
+    return saved
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--dataset",    nargs="+", default=None)
@@ -465,6 +629,10 @@ def main():
     p.add_argument("--results-dir", default=None)
     p.add_argument("--joint-dir",   default=None,
                    help="joint pruning 결과 디렉토리 (기본: JOINT_DIR 환경변수 또는 output/joint)")
+    p.add_argument("--save-csv",    default=None, metavar="PATH",
+                   help="결과를 CSV로 저장할 경로 (예: results/summary.csv)")
+    p.add_argument("--save-plot",   default=None, metavar="PREFIX",
+                   help="결과 시각화 저장 prefix (예: results/plots/summary → summary_{dataset}_{model}.png)")
     args = p.parse_args()
 
     global RESULTS_DIR, JOINT_DIR
@@ -514,6 +682,14 @@ def main():
     print_table(prune, recover, full, adp_prune, adp_recover,
                 datasets, models, drops, args.method,
                 show_prune, show_recover, show_full, show_adaptive)
+
+    # CSV / Plot 저장
+    if args.save_csv or args.save_plot:
+        rows = collect_rows(full, adp_recover, datasets, models, drops, args.method)
+        if args.save_csv:
+            save_csv(rows, args.save_csv)
+        if args.save_plot:
+            save_plots(rows, full, args.save_plot, datasets, models)
 
 
 if __name__ == "__main__":
